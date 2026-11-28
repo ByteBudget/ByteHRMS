@@ -19,9 +19,9 @@ if (file_exists($configFile)) {
     $payrollSettings = require $configFile;
 } else {
     $payrollSettings = [
-        'pay_frequency'      => 'bi_weekly', // weekly, bi_weekly, semi_monthly, monthly
-        'anchor_start_date' => '2026-01-05', // Monday start anchor
-        'pay_day_offset'    => 5,            // Days after period end pay occurs
+        'pay_frequency'       => 'bi_weekly', // weekly, bi_weekly, semi_monthly, monthly
+        'anchor_start_date'   => '2026-01-05', // Monday start anchor
+        'pay_day_offset'      => 5,            // Days after period end pay occurs
         'overtime_multiplier' => 1.50
     ];
 }
@@ -30,9 +30,11 @@ $error   = '';
 $success = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $frequency   = $_POST['pay_frequency'] ?? 'bi_weekly';
-    $anchorDate  = $_POST['anchor_start_date'] ?? date('Y-01-01');
-    $payOffset   = (int)($_POST['pay_day_offset'] ?? 5);
+    verifyCsrf();
+
+    $frequency    = $_POST['pay_frequency'] ?? 'bi_weekly';
+    $anchorDate   = $_POST['anchor_start_date'] ?? date('Y-01-01');
+    $payOffset    = (int)($_POST['pay_day_offset'] ?? 5);
     $otMultiplier = (float)($_POST['overtime_multiplier'] ?? 1.50);
 
     if (empty($anchorDate)) {
@@ -40,8 +42,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } else {
         $updatedSettings = [
             'pay_frequency'       => $frequency,
-            'anchor_start_date'  => $anchorDate,
-            'pay_day_offset'     => $payOffset,
+            'anchor_start_date'   => $anchorDate,
+            'pay_day_offset'      => $payOffset,
             'overtime_multiplier' => $otMultiplier
         ];
 
@@ -84,6 +86,7 @@ require_once __DIR__ . '/../includes/header.php';
                 <h3 style="margin-top: 0; color: #2b6cb0; border-bottom: 2px solid #edf2f7; padding-bottom: 0.5rem;">Pay Cycle Parameters</h3>
                 
                 <form method="POST" action="payroll_settings.php">
+                    <?= csrfField() ?>
                     
                     <div class="form-group" style="margin-bottom: 1.25rem;">
                         <label for="pay_frequency" style="font-weight: 600;">Pay Period Cycle Frequency *</label>

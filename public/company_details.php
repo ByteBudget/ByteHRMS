@@ -34,6 +34,8 @@ $success = '';
 
 // Handle Form Submissions (Update Company Details)
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    verifyCsrf();
+
     $name     = trim($_POST['name'] ?? '');
     $taxId    = trim($_POST['tax_id'] ?? '');
     $email    = trim($_POST['email'] ?? '');
@@ -99,6 +101,7 @@ require_once __DIR__ . '/../includes/header.php';
             <div class="card">
                 <h3 style="margin-top: 0; color: #2b6cb0;">General Corporate Information</h3>
                 <form method="POST" action="company_details.php">
+                    <?= csrfField() ?>
                     <div class="form-row">
                         <div class="form-group">
                             <label for="name">Legal Company Name *</label>

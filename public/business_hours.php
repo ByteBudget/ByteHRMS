@@ -36,6 +36,8 @@ $success = '';
 
 // Handle Form Submissions (Update Business Hours & Break Time)
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    verifyCsrf();
+
     $updatedHours = [];
 
     foreach ($days as $day) {
@@ -99,6 +101,7 @@ require_once __DIR__ . '/../includes/header.php';
             <div class="card">
                 <h3 style="margin-top: 0; color: #2b6cb0;">Operating Hours & Lunch Break Schedule</h3>
                 <form method="POST" action="business_hours.php">
+                    <?= csrfField() ?>
                     <div class="table-responsive">
                         <table class="table" style="font-size: 0.9rem; width: 100%;">
                             <thead>

@@ -23,6 +23,8 @@ $sundayDate = $endDateObj->format('Y-m-d');
 
 // Handle Schedule Actions (Create Range, Delete Shift, or Email Week Schedules)
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $canManageSchedule) {
+    verifyCsrf();
+
     $action  = $_POST['action'] ?? '';
     $shiftId = filter_input(INPUT_POST, 'shift_id', FILTER_VALIDATE_INT);
 
@@ -231,6 +233,7 @@ require_once __DIR__ . '/../includes/header.php';
             <a href="schedule.php?week=<?= $weekOffset + 1 ?>" class="btn-reset" style="text-decoration: none; font-size: 0.85rem;">Next Week →</a>
             <?php if ($canManageSchedule): ?>
                 <form method="POST" action="schedule.php?week=<?= $weekOffset ?>" style="margin: 0;" onsubmit="return confirm('Email this week\'s schedule to all scheduled employees?');">
+                    <?= csrfField() ?>
                     <input type="hidden" name="action" value="email_week_schedules">
                     <button type="submit" class="btn-submit" style="padding: 0.45rem 0.85rem; font-size: 0.85rem; width: auto;">Email Week Schedules</button>
                 </form>
@@ -250,6 +253,7 @@ require_once __DIR__ . '/../includes/header.php';
             </div>
 
             <form method="POST" action="schedule.php?week=<?= $weekOffset ?>">
+                <?= csrfField() ?>
                 <input type="hidden" name="action" value="create_schedule_range">
 
                 <!-- ROW 1: MULTI-SELECT EMPLOYEES, DATE RANGE & DAYS OFF -->
@@ -393,6 +397,7 @@ require_once __DIR__ . '/../includes/header.php';
 
                             <?php if ($canManageSchedule): ?>
                                 <form method="POST" action="schedule.php?week=<?= $weekOffset ?>" style="margin-top: 0.45rem; padding-top: 0.35rem; border-top: 1px solid #edf2f7; text-align: right;" onsubmit="return confirm('Remove this shift assignment?');">
+                                    <?= csrfField() ?>
                                     <input type="hidden" name="action" value="delete_shift">
                                     <input type="hidden" name="shift_id" value="<?= $s['shift_id'] ?>">
                                     <button type="submit" style="background: none; border: none; color: #e53e3e; font-size: 0.75rem; font-weight: 600; cursor: pointer; padding: 0;">Remove</button>

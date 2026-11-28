@@ -19,6 +19,8 @@ $approverEmployeeId = $_SESSION['employee_id'] ?? null;
 
 // Handle Approval / Deny Actions
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    verifyCsrf();
+
     $requestId = filter_input(INPUT_POST, 'request_id', FILTER_VALIDATE_INT);
     $action    = $_POST['action'] ?? '';
 
@@ -160,11 +162,13 @@ require_once __DIR__ . '/../includes/header.php';
                                 <td>
                                     <div style="display: flex; gap: 0.5rem;">
                                         <form method="POST" action="approve_leave.php" style="margin: 0;">
+                                            <?= csrfField() ?>
                                             <input type="hidden" name="request_id" value="<?= $pr['request_id'] ?>">
                                             <input type="hidden" name="action" value="approved">
                                             <button type="submit" class="btn-submit" style="padding: 0.25rem 0.75rem; font-size: 0.85rem;">Approve</button>
                                         </form>
                                         <form method="POST" action="approve_leave.php" style="margin: 0;">
+                                            <?= csrfField() ?>
                                             <input type="hidden" name="request_id" value="<?= $pr['request_id'] ?>">
                                             <input type="hidden" name="action" value="rejected">
                                             <button type="submit" style="background: #e53e3e; color: white; border: none; padding: 0.25rem 0.75rem; border-radius: 4px; font-size: 0.85rem; cursor: pointer;">Deny</button>

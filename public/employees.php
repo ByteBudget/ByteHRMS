@@ -18,6 +18,8 @@ $success = '';
 
 // Handle Employee & User Account Deletion
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'delete') {
+    verifyCsrf();
+
     $empId = filter_input(INPUT_POST, 'employee_id', FILTER_VALIDATE_INT);
     if ($empId) {
         // Fetch target employee and user account details
@@ -173,6 +175,7 @@ require_once __DIR__ . '/../includes/header.php';
                     <?php if (!empty($employeesList)): ?>
                         <?php foreach ($employeesList as $emp): 
                             $isSelf = ($emp['employee_id'] == $_SESSION['employee_id'] || ($emp['user_id'] && $emp['user_id'] == $_SESSION['user_id']));
+                            $decryptedPhone = decryptField($emp['phone_number']);
                         ?>
                             <tr>
                                 <td>#<?= htmlspecialchars($emp['employee_id']) ?></td>
@@ -191,8 +194,8 @@ require_once __DIR__ . '/../includes/header.php';
                                 </td>
                                 <td>
                                     <a href="mailto:<?= htmlspecialchars($emp['work_email']) ?>"><?= htmlspecialchars($emp['work_email']) ?></a>
-                                    <?php if ($emp['phone_number']): ?>
-                                        <br><small class="text-muted"><?= htmlspecialchars($emp['phone_number']) ?></small>
+                                    <?php if ($decryptedPhone): ?>
+                                        <br><small class="text-muted"><?= htmlspecialchars($decryptedPhone) ?></small>
                                     <?php endif; ?>
                                 </td>
                                 <td><?= htmlspecialchars(ucwords(str_replace('_', ' ', $emp['employment_type']))) ?></td>
@@ -214,6 +217,7 @@ require_once __DIR__ . '/../includes/header.php';
                                             <button class="btn-delete" disabled style="opacity: 0.5; cursor: not-allowed;" title="You cannot delete your own account">Delete</button>
                                         <?php else: ?>
                                             <form method="POST" action="employees.php" onsubmit="return confirm('Are you sure you want to delete this employee record and their user account?');">
+                                                <?= csrfField() ?>
                                                 <input type="hidden" name="action" value="delete">
                                                 <input type="hidden" name="employee_id" value="<?= $emp['employee_id'] ?>">
                                                 <button type="submit" class="btn-delete">Delete</button>

@@ -23,6 +23,8 @@ $createdEmpCount = 0;
 $skippedCount    = 0;
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'run_sync') {
+    verifyCsrf();
+
     if (!extension_loaded('ldap')) {
         $error = 'PHP LDAP extension (`ext-ldap`) is missing on the server.';
     } else {
@@ -110,6 +112,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'run_s
                                 $importedCount++;
                             }
 
+                            $encryptedPhone = !empty($phone) ? encryptField($phone) : '';
+
                             $eCheck = $pdo->prepare('SELECT employee_id FROM employees WHERE user_id = :uid OR work_email = :email LIMIT 1');
                             $eCheck->execute(['uid' => $userId, 'email' => $email]);
                             $existingEmp = $eCheck->fetch();
@@ -125,7 +129,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'run_s
                                     'fn'    => $firstName,
                                     'ln'    => $lastName,
                                     'email' => $email,
-                                    'phone' => $phone,
+                                    'phone' => $encryptedPhone,
                                     'eid'   => $existingEmp['employee_id']
                                 ]);
                             } else {
@@ -138,7 +142,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'run_s
                                     'fn'    => $firstName,
                                     'ln'    => $lastName,
                                     'email' => $email,
-                                    'phone' => $phone
+                                    'phone' => $encryptedPhone
                                 ]);
                                 $createdEmpCount++;
                             }
@@ -194,6 +198,7 @@ require_once __DIR__ . '/../includes/header.php';
                 <h3 style="margin-top: 0; color: #2b6cb0;">Run LDAP Directory Sync</h3>
                 <p>Click below to execute synchronization with <strong><?= htmlspecialchars($config['host'] ?? '') ?></strong>.</p>
                 <form method="POST" action="sync_ldap.php">
+                    <?= csrfField() ?>
                     <input type="hidden" name="action" value="run_sync">
                     <button type="submit" class="btn-submit" style="margin-top: 1rem;">Execute Synchronize Now</button>
                 </form>

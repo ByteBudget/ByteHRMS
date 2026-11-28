@@ -65,14 +65,16 @@ $success = '';
 
 // Handle Manual Time Off Entry Submission
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $employeeId  = filter_input(INPUT_POST, 'employee_id', FILTER_VALIDATE_INT);
-    $leaveTypeId = filter_input(INPUT_POST, 'leave_type_id', FILTER_VALIDATE_INT);
-    $startDate   = $_POST['start_date'] ?? '';
-    $endDate     = $_POST['end_date'] ?? '';
+    verifyCsrf();
+
+    $employeeId      = filter_input(INPUT_POST, 'employee_id', FILTER_VALIDATE_INT);
+    $leaveTypeId     = filter_input(INPUT_POST, 'leave_type_id', FILTER_VALIDATE_INT);
+    $startDate       = $_POST['start_date'] ?? '';
+    $endDate         = $_POST['end_date'] ?? '';
     $calculationMode = $_POST['calculation_mode'] ?? 'auto';
-    $manualHours = (float)($_POST['manual_hours'] ?? 0);
-    $reason      = trim($_POST['reason'] ?? '');
-    $approvalStatus = $_POST['approval_status'] ?? 'approved';
+    $manualHours     = (float)($_POST['manual_hours'] ?? 0);
+    $reason          = trim($_POST['reason'] ?? '');
+    $approvalStatus  = $_POST['approval_status'] ?? 'approved';
 
     if (!$employeeId || !$leaveTypeId || empty($startDate) || empty($endDate)) {
         $error = 'Please select an employee, leave category, and valid date range.';
@@ -182,6 +184,7 @@ require_once __DIR__ . '/../includes/header.php';
         <h3 style="margin-top: 0; color: #2b6cb0; border-bottom: 2px solid #edf2f7; padding-bottom: 0.5rem; margin-bottom: 1.25rem;">Time Off Entry Details</h3>
         
         <form method="POST" action="admin_add_leave.php">
+            <?= csrfField() ?>
             
             <div class="form-row" style="display: flex; gap: 1rem; margin-bottom: 1.25rem; flex-wrap: wrap;">
                 <div class="form-group" style="flex: 1; min-width: 260px;">

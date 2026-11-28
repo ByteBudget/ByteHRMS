@@ -10,6 +10,8 @@ $success = '';
 
 // Handle Settings Form Submissions
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    verifyCsrf();
+
     $action = $_POST['action'] ?? '';
 
     // 1. Password Update Logic
@@ -134,6 +136,7 @@ require_once __DIR__ . '/../includes/header.php';
                 <hr style="border: 0; border-top: 1px solid #e2e8f0; margin: 1rem 0;">
 
                 <form method="POST" action="settings.php" style="max-width: 400px;">
+                    <?= csrfField() ?>
                     <input type="hidden" name="action" value="update_pin">
                     
                     <div class="form-group" style="margin-bottom: 1rem;">
@@ -157,6 +160,7 @@ require_once __DIR__ . '/../includes/header.php';
                 <hr style="border: 0; border-top: 1px solid #e2e8f0; margin: 1rem 0;">
 
                 <form method="POST" action="settings.php" style="max-width: 400px;">
+                    <?= csrfField() ?>
                     <input type="hidden" name="action" value="update_password">
 
                     <div class="form-group" style="margin-bottom: 1rem;">

@@ -18,6 +18,8 @@ $success = '';
 
 // Handle Form Submissions (Create / Update / Delete)
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    verifyCsrf();
+
     $action     = $_POST['action'] ?? 'create';
     $locationId = filter_input(INPUT_POST, 'location_id', FILTER_VALIDATE_INT);
 
@@ -170,6 +172,7 @@ require_once __DIR__ . '/../includes/header.php';
                     <?= $editLoc ? 'Edit Location' : 'Add New Location' ?>
                 </h3>
                 <form method="POST" action="locations.php">
+                    <?= csrfField() ?>
                     <input type="hidden" name="action" value="<?= $editLoc ? 'update' : 'create' ?>">
                     <?php if ($editLoc): ?>
                         <input type="hidden" name="location_id" value="<?= $editLoc['location_id'] ?>">
@@ -272,6 +275,7 @@ require_once __DIR__ . '/../includes/header.php';
                                             <div class="action-buttons">
                                                 <a href="locations.php?edit_id=<?= $loc['location_id'] ?>" class="btn-edit">Edit</a>
                                                 <form method="POST" action="locations.php" onsubmit="return confirm('Are you sure you want to delete this location?');">
+                                                    <?= csrfField() ?>
                                                     <input type="hidden" name="action" value="delete">
                                                     <input type="hidden" name="location_id" value="<?= $loc['location_id'] ?>">
                                                     <button type="submit" class="btn-delete">Delete</button>

@@ -51,6 +51,8 @@ $todayShift = $todayShiftStmt->fetch();
 
 // Handle Punch Actions (Clock In, Start Break, End Break, Clock Out)
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    verifyCsrf();
+
     $action = $_POST['action'] ?? '';
 
     try {
@@ -204,6 +206,7 @@ require_once __DIR__ . '/../includes/header.php';
 
             <!-- Action Buttons Form -->
             <form method="POST" action="time_clock.php">
+                <?= csrfField() ?>
                 <?php if (!$activeLog): ?>
                     <input type="hidden" name="action" value="clock_in">
                     <button type="submit" class="btn-submit" style="width: 100%; background: #38a169; padding: 0.85rem; font-size: 1rem;">

@@ -25,6 +25,8 @@ $allRoles    = $pdo->query('SELECT role_id, role_name, description FROM roles OR
 $managers    = $pdo->query('SELECT employee_id, first_name, last_name FROM employees WHERE employment_status != "terminated" ORDER BY last_name ASC')->fetchAll();
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    verifyCsrf();
+
     // 1. Personal & Directory Details
     $firstName        = trim($_POST['first_name'] ?? '');
     $lastName         = trim($_POST['last_name'] ?? '');
@@ -94,6 +96,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             // Step B: Insert Employee Record
+            $encryptedPhone = $phoneNumber !== '' ? encryptField($phoneNumber) : '';
             $insEmp = $pdo->prepare('
                 INSERT INTO employees 
                 (user_id, first_name, last_name, work_email, phone_number, department_id, position_id, manager_id, location_id, hire_date, employment_status, employment_type)
@@ -104,7 +107,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'first_name'        => $firstName,
                 'last_name'         => $lastName,
                 'work_email'        => $workEmail,
-                'phone_number'      => $phoneNumber,
+                'phone_number'      => $encryptedPhone,
                 'department_id'     => $departmentId,
                 'position_id'       => $positionId,
                 'manager_id'        => $managerId,
@@ -159,6 +162,7 @@ require_once __DIR__ . '/../includes/header.php';
 
     <div class="card">
         <form method="POST" action="add_employee.php">
+            <?= csrfField() ?>
             
             <h3 style="margin-top: 0; color: #2b6cb0; border-bottom: 2px solid #edf2f7; padding-bottom: 0.5rem; margin-bottom: 1.25rem;">1. Personal Details</h3>
             

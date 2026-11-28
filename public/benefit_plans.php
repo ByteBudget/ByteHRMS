@@ -27,6 +27,8 @@ $planTypes = [
 
 // Handle Create / Update / Delete Form Actions
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    verifyCsrf();
+
     $action = $_POST['action'] ?? 'create';
     $planId = filter_input(INPUT_POST, 'plan_id', FILTER_VALIDATE_INT);
 
@@ -177,6 +179,7 @@ require_once __DIR__ . '/../includes/header.php';
                     <?= $editPlan ? 'Edit Benefit Plan' : 'Add Benefit Plan' ?>
                 </h3>
                 <form method="POST" action="benefit_plans.php">
+                    <?= csrfField() ?>
                     <input type="hidden" name="action" value="<?= $editPlan ? 'update' : 'create' ?>">
                     <?php if ($editPlan): ?>
                         <input type="hidden" name="plan_id" value="<?= $editPlan['plan_id'] ?>">
@@ -260,6 +263,7 @@ require_once __DIR__ . '/../includes/header.php';
                                             <div class="action-buttons">
                                                 <a href="benefit_plans.php?edit_id=<?= $p['plan_id'] ?>" class="btn-edit">Edit</a>
                                                 <form method="POST" action="benefit_plans.php" onsubmit="return confirm('Are you sure you want to delete this benefit plan?');">
+                                                    <?= csrfField() ?>
                                                     <input type="hidden" name="action" value="delete">
                                                     <input type="hidden" name="plan_id" value="<?= $p['plan_id'] ?>">
                                                     <button type="submit" class="btn-delete">Delete</button>

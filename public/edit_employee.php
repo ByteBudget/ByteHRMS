@@ -23,6 +23,14 @@ if (!$employeeId) {
     exit;
 }
 
+// Verify target employee exists before processing POST actions
+$existsStmt = $pdo->prepare('SELECT employee_id FROM employees WHERE employee_id = :id LIMIT 1');
+$existsStmt->execute(['id' => $employeeId]);
+if (!$existsStmt->fetchColumn()) {
+    header('Location: employees.php');
+    exit;
+}
+
 $error   = '';
 $success = '';
 
@@ -40,6 +48,8 @@ $managers = $mgrStmt->fetchAll();
 
 // Handle All Form Submissions
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    verifyCsrf();
+
     $action = $_POST['action'] ?? 'update_profile';
 
     if ($action === 'update_profile') {
@@ -64,8 +74,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $selectedRoles = $_POST['roles'] ?? [];
 
         // 3. Benefit Enrollment Data
-        $selectedPlanId        = !empty($_POST['plan_id']) ? (int)$_POST['plan_id'] : null;
-        $coverageTier          = $_POST['coverage_tier'] ?? 'individual';
+        $selectedPlanId       = !empty($_POST['plan_id']) ? (int)$_POST['plan_id'] : null;
+        $coverageTier         = $_POST['coverage_tier'] ?? 'individual';
         $employeeContribution = (float)($_POST['employee_contribution'] ?? 0.00);
         $employerContribution = (float)($_POST['employer_contribution'] ?? 0.00);
 
@@ -76,6 +86,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } else {
             try {
                 $pdo->beginTransaction();
+
+                // Encrypt sensitive phone PII before saving
+                $encryptedPhone = $phoneNumber !== '' ? encryptField($phoneNumber) : null;
 
                 // Update Employee Details
                 $updateEmpStmt = $pdo->prepare('
@@ -90,7 +103,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'first_name'        => $firstName,
                     'last_name'         => $lastName,
                     'work_email'        => $workEmail,
-                    'phone_number'      => $phoneNumber,
+                    'phone_number'      => $encryptedPhone,
                     'department_id'     => $departmentId,
                     'position_id'       => $positionId,
                     'manager_id'        => $managerId,
@@ -157,9 +170,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // Handle Salary / Compensation History Update
         $payTypeId     = filter_input(INPUT_POST, 'pay_type_id', FILTER_VALIDATE_INT);
         $payRate       = (float)($_POST['pay_rate'] ?? 0);
-        $payFrequency  = $_POST['pay_frequency'] ?? 'bi_weekly';
         $commissionPct = (float)($_POST['commission_percentage'] ?? 0.00);
         $effectiveDate = $_POST['effective_date'] ?? date('Y-m-d');
+
+        // Normalize and validate pay_frequency against MariaDB ENUM('weekly','bi_weekly','semi_monthly','monthly')
+        $allowedFrequencies = ['weekly', 'bi_weekly', 'semi_monthly', 'monthly'];
+        $rawFreq            = strtolower(str_replace(['-', ' '], '_', trim($_POST['pay_frequency'] ?? '')));
+        $payFrequency       = in_array($rawFreq, $allowedFrequencies, true) ? $rawFreq : 'bi_weekly';
 
         if (!$payTypeId || $payRate <= 0 || empty($effectiveDate)) {
             $error = 'Please enter a valid pay rate, pay model, and effective date.';
@@ -198,6 +215,97 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $error = 'Failed to update salary: ' . $e->getMessage();
             }
         }
+    } elseif ($action === 'add_emergency_contact') {
+        $contactName  = trim($_POST['contact_name'] ?? '');
+        $relationship = trim($_POST['relationship'] ?? '');
+        $phoneNumber  = trim($_POST['phone_number'] ?? '');
+        $altPhone     = trim($_POST['alternate_phone'] ?? '');
+        $isPrimary    = isset($_POST['is_primary']) ? 1 : 0;
+
+        if ($contactName === '' || $relationship === '' || $phoneNumber === '') {
+            $error = 'Emergency contact name, relationship, and phone number are required.';
+        } else {
+            try {
+                $pdo->beginTransaction();
+
+                if ($isPrimary === 1) {
+                    $clearStmt = $pdo->prepare(
+                        'UPDATE emergency_contacts SET is_primary = 0 WHERE employee_id = :employee_id'
+                    );
+                    $clearStmt->execute(['employee_id' => $employeeId]);
+                }
+
+                $insertStmt = $pdo->prepare('
+                    INSERT INTO emergency_contacts (
+                        employee_id, contact_name, relationship, phone_number, alternate_phone, is_primary
+                    ) VALUES (
+                        :employee_id, :contact_name, :relationship, :phone_number, :alternate_phone, :is_primary
+                    )
+                ');
+                $insertStmt->execute([
+                    'employee_id'     => $employeeId,
+                    'contact_name'    => $contactName,
+                    'relationship'    => $relationship,
+                    'phone_number'    => encryptField($phoneNumber),
+                    'alternate_phone' => $altPhone !== '' ? encryptField($altPhone) : null,
+                    'is_primary'      => $isPrimary,
+                ]);
+
+                $pdo->commit();
+                $success = 'Emergency contact added successfully!';
+            } catch (Throwable $e) {
+                if ($pdo->inTransaction()) { $pdo->rollBack(); }
+                $error = 'Failed to add emergency contact: ' . $e->getMessage();
+            }
+        }
+    } elseif ($action === 'set_primary_emergency_contact') {
+        $contactId = filter_input(INPUT_POST, 'contact_id', FILTER_VALIDATE_INT);
+
+        if (!$contactId) {
+            $error = 'Invalid emergency contact selected.';
+        } else {
+            try {
+                $pdo->beginTransaction();
+
+                $clearStmt = $pdo->prepare(
+                    'UPDATE emergency_contacts SET is_primary = 0 WHERE employee_id = :employee_id'
+                );
+                $clearStmt->execute(['employee_id' => $employeeId]);
+
+                $primaryStmt = $pdo->prepare(
+                    'UPDATE emergency_contacts SET is_primary = 1 WHERE contact_id = :contact_id AND employee_id = :employee_id'
+                );
+                $primaryStmt->execute([
+                    'contact_id'  => $contactId,
+                    'employee_id' => $employeeId,
+                ]);
+
+                $pdo->commit();
+                $success = 'Primary emergency contact updated!';
+            } catch (Throwable $e) {
+                if ($pdo->inTransaction()) { $pdo->rollBack(); }
+                $error = 'Failed to update primary emergency contact: ' . $e->getMessage();
+            }
+        }
+    } elseif ($action === 'delete_emergency_contact') {
+        $contactId = filter_input(INPUT_POST, 'contact_id', FILTER_VALIDATE_INT);
+
+        if (!$contactId) {
+            $error = 'Invalid emergency contact selected.';
+        } else {
+            try {
+                $deleteStmt = $pdo->prepare(
+                    'DELETE FROM emergency_contacts WHERE contact_id = :contact_id AND employee_id = :employee_id'
+                );
+                $deleteStmt->execute([
+                    'contact_id'  => $contactId,
+                    'employee_id' => $employeeId,
+                ]);
+                $success = 'Emergency contact removed.';
+            } catch (Throwable $e) {
+                $error = 'Failed to delete emergency contact: ' . $e->getMessage();
+            }
+        }
     }
 }
 
@@ -216,6 +324,26 @@ if (!$emp) {
     header('Location: employees.php');
     exit;
 }
+
+// Fetch Emergency Contacts & Decrypt Phone Numbers
+$ecStmt = $pdo->prepare('
+    SELECT contact_id, contact_name, relationship, phone_number, alternate_phone, is_primary
+    FROM emergency_contacts
+    WHERE employee_id = :employee_id
+    ORDER BY is_primary DESC, contact_id ASC
+');
+$ecStmt->execute(['employee_id' => $employeeId]);
+$emergencyContacts = $ecStmt->fetchAll();
+
+foreach ($emergencyContacts as &$contact) {
+    $contact['phone_decrypted'] = !empty($contact['phone_number'])
+        ? (decryptField((string)$contact['phone_number']) ?? '')
+        : '';
+    $contact['alt_phone_decrypted'] = !empty($contact['alternate_phone'])
+        ? (decryptField((string)$contact['alternate_phone']) ?? '')
+        : '';
+}
+unset($contact);
 
 // Fetch User Assigned Roles
 $assignedRoles = [];
@@ -265,7 +393,7 @@ require_once __DIR__ . '/../includes/header.php';
     <div class="directory-header" style="margin-top: 1.5rem; margin-bottom: 1.5rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap;">
         <div>
             <h2>Edit Employee: <?= htmlspecialchars($emp['first_name'] . ' ' . $emp['last_name']) ?></h2>
-            <p class="subtitle">Manage directory details, user authentication, security roles, benefits, and pay rates.</p>
+            <p class="subtitle">Manage directory details, user authentication, security roles, benefits, emergency contacts, and pay rates.</p>
         </div>
         <div>
             <a href="employees.php" class="btn-reset" style="text-decoration: none; padding: 0.5rem 0.9rem;">← Back to Directory</a>
@@ -275,11 +403,12 @@ require_once __DIR__ . '/../includes/header.php';
     <?php if ($error): ?><div class="alert-danger" style="margin-bottom: 1rem;"><?= htmlspecialchars($error) ?></div><?php endif; ?>
     <?php if ($success): ?><div class="alert-success" style="margin-bottom: 1rem;"><?= htmlspecialchars($success) ?></div><?php endif; ?>
 
-    <div style="display: grid; grid-template-columns: 1fr 400px; gap: 1.5rem; align-items: flex-start;">
+    <div style="display: grid; grid-template-columns: 1fr 420px; gap: 1.5rem; align-items: flex-start;">
         
         <!-- LEFT COLUMN: MAIN EMPLOYEE FORM -->
         <div class="card">
             <form method="POST" action="edit_employee.php?id=<?= $employeeId ?>">
+                <?= csrfField() ?>
                 <input type="hidden" name="action" value="update_profile">
                 <input type="hidden" name="employee_id" value="<?= $employeeId ?>">
 
@@ -303,7 +432,7 @@ require_once __DIR__ . '/../includes/header.php';
                     </div>
                     <div class="form-group" style="flex: 1; min-width: 200px;">
                         <label for="phone_number" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">Phone Number</label>
-                        <input type="text" id="phone_number" name="phone_number" value="<?= htmlspecialchars($emp['phone_number'] ?? '') ?>" style="width: 100%; padding: 0.55rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+                        <input type="text" id="phone_number" name="phone_number" value="<?= htmlspecialchars(decryptField($emp['phone_number']) ?? '') ?>" style="width: 100%; padding: 0.55rem; border: 1px solid #cbd5e0; border-radius: 4px;">
                     </div>
                 </div>
 
@@ -525,8 +654,95 @@ require_once __DIR__ . '/../includes/header.php';
             </form>
         </div>
 
-        <!-- RIGHT COLUMN: SALARY & WAGE MANAGEMENT -->
+        <!-- RIGHT COLUMN: EMERGENCY CONTACTS & SALARY MANAGEMENT -->
         <div>
+            <!-- Emergency Contacts Card -->
+            <div class="card" style="margin-bottom: 1.5rem;" id="emergency-contacts-section">
+                <h3 style="margin-top: 0; color: #2b6cb0; border-bottom: 2px solid #edf2f7; padding-bottom: 0.5rem;">Emergency Contacts</h3>
+
+                <?php if (!empty($emergencyContacts)): ?>
+                    <div style="display: flex; flex-direction: column; gap: 0.75rem; margin-top: 1rem; margin-bottom: 1.25rem;">
+                        <?php foreach ($emergencyContacts as $contact): ?>
+                            <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 0.75rem;">
+                                <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem;">
+                                    <div>
+                                        <strong style="color: #2d3748; font-size: 0.92rem;"><?= htmlspecialchars($contact['contact_name']) ?></strong>
+                                        <span style="color: #718096; font-size: 0.82rem;">(<?= htmlspecialchars($contact['relationship']) ?>)</span>
+                                    </div>
+                                    <?php if ((int)$contact['is_primary'] === 1): ?>
+                                        <span class="badge badge-active">Primary</span>
+                                    <?php endif; ?>
+                                </div>
+
+                                <div style="font-size: 0.84rem; color: #4a5568; margin-top: 0.35rem;">
+                                    <div><strong>Phone:</strong> <?= htmlspecialchars($contact['phone_decrypted']) ?></div>
+                                    <?php if ($contact['alt_phone_decrypted'] !== ''): ?>
+                                        <div><strong>Alt Phone:</strong> <?= htmlspecialchars($contact['alt_phone_decrypted']) ?></div>
+                                    <?php endif; ?>
+                                </div>
+
+                                <div class="action-buttons" style="margin-top: 0.6rem;">
+                                    <?php if ((int)$contact['is_primary'] !== 1): ?>
+                                        <form method="POST" action="edit_employee.php?id=<?= $employeeId ?>#emergency-contacts-section" style="margin: 0;">
+                                            <?= csrfField() ?>
+                                            <input type="hidden" name="action" value="set_primary_emergency_contact">
+                                            <input type="hidden" name="employee_id" value="<?= $employeeId ?>">
+                                            <input type="hidden" name="contact_id" value="<?= (int)$contact['contact_id'] ?>">
+                                            <button type="submit" class="btn-edit">Make Primary</button>
+                                        </form>
+                                    <?php endif; ?>
+
+                                    <form method="POST" action="edit_employee.php?id=<?= $employeeId ?>#emergency-contacts-section" onsubmit="return confirm('Remove this emergency contact?');" style="margin: 0;">
+                                        <?= csrfField() ?>
+                                        <input type="hidden" name="action" value="delete_emergency_contact">
+                                        <input type="hidden" name="employee_id" value="<?= $employeeId ?>">
+                                        <input type="hidden" name="contact_id" value="<?= (int)$contact['contact_id'] ?>">
+                                        <button type="submit" class="btn-delete">Delete</button>
+                                    </form>
+                                </div>
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
+                <?php else: ?>
+                    <p style="color: #a0aec0; padding: 0.5rem 0; font-size: 0.85rem; margin-bottom: 1rem;">No emergency contacts recorded.</p>
+                <?php endif; ?>
+
+                <form method="POST" action="edit_employee.php?id=<?= $employeeId ?>#emergency-contacts-section" style="border-top: 1px solid #edf2f7; padding-top: 1rem;">
+                    <?= csrfField() ?>
+                    <input type="hidden" name="action" value="add_emergency_contact">
+                    <input type="hidden" name="employee_id" value="<?= $employeeId ?>">
+
+                    <div class="form-group" style="margin-bottom: 0.7rem;">
+                        <label for="ec_contact_name" style="font-weight: 600; font-size: 0.82rem; color: #4a5568;">Contact Name *</label>
+                        <input type="text" id="ec_contact_name" name="contact_name" maxlength="100" required placeholder="e.g. Jane Doe" style="width: 100%; padding: 0.45rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+                    </div>
+
+                    <div class="form-group" style="margin-bottom: 0.7rem;">
+                        <label for="ec_relationship" style="font-weight: 600; font-size: 0.82rem; color: #4a5568;">Relationship *</label>
+                        <input type="text" id="ec_relationship" name="relationship" maxlength="50" required placeholder="e.g. Spouse, Parent" style="width: 100%; padding: 0.45rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+                    </div>
+
+                    <div class="form-group" style="margin-bottom: 0.7rem;">
+                        <label for="ec_phone_number" style="font-weight: 600; font-size: 0.82rem; color: #4a5568;">Phone Number *</label>
+                        <input type="text" id="ec_phone_number" name="phone_number" required placeholder="e.g. 555-123-4567" style="width: 100%; padding: 0.45rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+                    </div>
+
+                    <div class="form-group" style="margin-bottom: 0.7rem;">
+                        <label for="ec_alternate_phone" style="font-weight: 600; font-size: 0.82rem; color: #4a5568;">Alternate Phone</label>
+                        <input type="text" id="ec_alternate_phone" name="alternate_phone" placeholder="Optional" style="width: 100%; padding: 0.45rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+                    </div>
+
+                    <div style="margin-bottom: 0.9rem;">
+                        <label style="display: flex; align-items: center; gap: 0.45rem; font-size: 0.84rem; color: #4a5568; cursor: pointer;">
+                            <input type="checkbox" name="is_primary" value="1">
+                            Set as Primary Emergency Contact
+                        </label>
+                    </div>
+
+                    <button type="submit" class="btn-submit" style="width: 100%;">Add Emergency Contact</button>
+                </form>
+            </div>
+
             <!-- Current Salary Card -->
             <div class="card" style="margin-bottom: 1.5rem;">
                 <h3 style="margin-top: 0; color: #2b6cb0; border-bottom: 2px solid #edf2f7; padding-bottom: 0.5rem;">Current Compensation</h3>
@@ -559,7 +775,9 @@ require_once __DIR__ . '/../includes/header.php';
                     <h3 style="margin-top: 0; color: #2b6cb0; border-bottom: 2px solid #edf2f7; padding-bottom: 0.5rem;">Adjust Compensation Rate</h3>
                     
                     <form method="POST" action="edit_employee.php?id=<?= $employeeId ?>">
+                        <?= csrfField() ?>
                         <input type="hidden" name="action" value="update_salary">
+                        <input type="hidden" name="employee_id" value="<?= $employeeId ?>">
 
                         <div class="form-group" style="margin-bottom: 0.85rem;">
                             <label for="pay_type_id" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">Pay Model *</label>
@@ -581,9 +799,8 @@ require_once __DIR__ . '/../includes/header.php';
                         <div class="form-group" style="margin-bottom: 0.85rem;">
                             <label for="pay_frequency" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">Pay Frequency *</label>
                             <select id="pay_frequency" name="pay_frequency" required style="width: 100%; padding: 0.5rem; border: 1px solid #cbd5e0; border-radius: 4px;">
-                                <option value="hourly" <?= ($currentComp && $currentComp['pay_frequency'] === 'hourly') ? 'selected' : '' ?>>Hourly</option>
                                 <option value="weekly" <?= ($currentComp && $currentComp['pay_frequency'] === 'weekly') ? 'selected' : '' ?>>Weekly</option>
-                                <option value="bi_weekly" <?= ($currentComp && $currentComp['pay_frequency'] === 'bi_weekly') ? 'selected' : '' ?>>Bi-Weekly</option>
+                                <option value="bi_weekly" <?= (!$currentComp || $currentComp['pay_frequency'] === 'bi_weekly') ? 'selected' : '' ?>>Bi-Weekly</option>
                                 <option value="semi_monthly" <?= ($currentComp && $currentComp['pay_frequency'] === 'semi_monthly') ? 'selected' : '' ?>>Semi-Monthly</option>
                                 <option value="monthly" <?= ($currentComp && $currentComp['pay_frequency'] === 'monthly') ? 'selected' : '' ?>>Monthly</option>
                             </select>

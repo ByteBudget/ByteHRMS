@@ -3,9 +3,157 @@
 session_start();
 
 $configFile = __DIR__ . '/../config/db.php';
-if (file_exists($configFile) && !isset($_GET['reinstall'])) {
+$envFile    = __DIR__ . '/../.env';
+
+/**
+ * Checks whether database credentials have already been configured in .env.
+ */
+function isDbConfiguredInEnv(string $path): bool
+{
+    if (!is_file($path)) {
+        return false;
+    }
+
+    $lines = file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+    if ($lines === false) {
+        return false;
+    }
+
+    $found = [];
+    foreach ($lines as $line) {
+        $trimmed = ltrim($line);
+        if ($trimmed === '' || str_starts_with($trimmed, '#') || !str_contains($line, '=')) {
+            continue;
+        }
+        [$key, $val] = explode('=', $line, 2);
+        $key = trim($key);
+        if (str_starts_with($key, 'export ')) {
+            $key = trim(substr($key, 7));
+        }
+        $clean = trim($val, " \t\n\r\0\x0B\"'");
+        if ($clean !== '') {
+            $found[$key] = $clean;
+        }
+    }
+
+    return !empty($found['DB_HOST'])
+        && !empty($found['DB_DATABASE'])
+        && !empty($found['DB_USERNAME']);
+}
+
+if (isDbConfiguredInEnv($envFile) && !isset($_GET['reinstall'])) {
     header('Location: install_admin.php');
     exit;
+}
+
+/**
+ * Formats a scalar value safely for a .env file.
+ */
+function formatEnvValue(string $value): string
+{
+    if ($value === '') {
+        return '""';
+    }
+
+    if (preg_match('/^[A-Za-z0-9_.:\/@-]+$/', $value) === 1) {
+        return $value;
+    }
+
+    $escaped = str_replace(
+        ['\\', '"', "\n", "\r", '$'],
+        ['\\\\', '\\"', '\\n', '\\r', '\\$'],
+        $value
+    );
+
+    return '"' . $escaped . '"';
+}
+
+/**
+ * Updates or appends KEY=VALUE entries in a .env file while preserving other lines.
+ */
+function upsertEnvFile(string $path, array $updates): void
+{
+    $existingLines = is_file($path)
+        ? file($path, FILE_IGNORE_NEW_LINES)
+        : [];
+
+    if ($existingLines === false) {
+        $existingLines = [];
+    }
+
+    $remaining = $updates;
+    $newLines  = [];
+
+    foreach ($existingLines as $line) {
+        $trimmed = ltrim($line);
+        if ($trimmed === '' || str_starts_with($trimmed, '#') || !str_contains($line, '=')) {
+            $newLines[] = $line;
+            continue;
+        }
+
+        [$key] = explode('=', $line, 2);
+        $key = trim($key);
+        if (str_starts_with($key, 'export ')) {
+            $key = trim(substr($key, 7));
+        }
+
+        if (array_key_exists($key, $remaining)) {
+            $newLines[] = $key . '=' . formatEnvValue((string) $remaining[$key]);
+            unset($remaining[$key]);
+        } else {
+            $newLines[] = $line;
+        }
+    }
+
+    if (!empty($remaining)) {
+        if (!empty($newLines) && trim((string) end($newLines)) !== '') {
+            $newLines[] = '';
+        }
+        $newLines[] = '# Database Configuration (written by install/install.php)';
+        foreach ($remaining as $key => $val) {
+            $newLines[] = $key . '=' . formatEnvValue((string) $val);
+        }
+    }
+
+    $content = implode(PHP_EOL, $newLines) . PHP_EOL;
+    if (file_put_contents($path, $content, LOCK_EX) === false) {
+        throw new RuntimeException('Unable to write .env file at ' . $path);
+    }
+}
+
+/**
+ * Checks whether APP_KEY is already configured in an existing .env file.
+ */
+function envHasAppKey(string $path): bool
+{
+    if (!is_file($path)) {
+        return false;
+    }
+
+    $lines = file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+    if ($lines === false) {
+        return false;
+    }
+
+    foreach ($lines as $line) {
+        $trimmed = ltrim($line);
+        if ($trimmed === '' || str_starts_with($trimmed, '#') || !str_contains($line, '=')) {
+            continue;
+        }
+        [$key, $val] = explode('=', $line, 2);
+        $key = trim($key);
+        if (str_starts_with($key, 'export ')) {
+            $key = trim(substr($key, 7));
+        }
+        if ($key === 'APP_KEY') {
+            $clean = trim($val, " \t\n\r\0\x0B\"'");
+            if ($clean !== '' && !str_starts_with($clean, 'replace_with_')) {
+                return true;
+            }
+        }
+    }
+
+    return false;
 }
 
 $error   = '';
@@ -78,9 +226,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 email VARCHAR(100) NOT NULL UNIQUE,
                 password_hash VARCHAR(255) NOT NULL,
                 pin_code VARCHAR(255) NULL,
-                is_pin_set BOOLEAN NOT NULL DEFAULT FALSE,
-                is_active BOOLEAN NOT NULL DEFAULT TRUE,
-                is_ldap_user BOOLEAN NOT NULL DEFAULT FALSE,
+                is_pin_set TINYINT(1) NOT NULL DEFAULT 0,
+                is_active TINYINT(1) NOT NULL DEFAULT 1,
+                is_ldap_user TINYINT(1) NOT NULL DEFAULT 0,
                 ldap_dn VARCHAR(255) NULL,
                 failed_login_attempts INT UNSIGNED NOT NULL DEFAULT 0,
                 locked_until DATETIME NULL,
@@ -111,6 +259,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 role_id INT UNSIGNED NOT NULL,
                 permission_id INT UNSIGNED NOT NULL,
                 PRIMARY KEY (role_id, permission_id),
+                KEY fk_rp_permission (permission_id),
                 CONSTRAINT fk_rp_role FOREIGN KEY (role_id) REFERENCES roles(role_id) ON DELETE CASCADE,
                 CONSTRAINT fk_rp_permission FOREIGN KEY (permission_id) REFERENCES permissions(permission_id) ON DELETE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -119,6 +268,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 user_id INT UNSIGNED NOT NULL,
                 role_id INT UNSIGNED NOT NULL,
                 PRIMARY KEY (user_id, role_id),
+                KEY fk_uar_role (role_id),
                 CONSTRAINT fk_uar_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE,
                 CONSTRAINT fk_uar_role FOREIGN KEY (role_id) REFERENCES roles(role_id) ON DELETE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -134,7 +284,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 postal_code VARCHAR(20) NOT NULL,
                 country VARCHAR(50) NOT NULL DEFAULT 'USA',
                 phone_number VARCHAR(20) NULL,
-                is_active BOOLEAN NOT NULL DEFAULT TRUE,
+                is_active TINYINT(1) NOT NULL DEFAULT 1,
                 created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -146,6 +296,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 location_id INT UNSIGNED NULL,
                 created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                KEY fk_dept_parent (parent_department_id),
+                KEY fk_dept_location (location_id),
                 CONSTRAINT fk_dept_parent FOREIGN KEY (parent_department_id) REFERENCES departments(department_id) ON DELETE SET NULL,
                 CONSTRAINT fk_dept_location FOREIGN KEY (location_id) REFERENCES locations(location_id) ON DELETE SET NULL
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -166,7 +318,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 first_name VARCHAR(50) NOT NULL,
                 last_name VARCHAR(50) NOT NULL,
                 work_email VARCHAR(100) NOT NULL UNIQUE,
-                phone_number VARCHAR(20) NULL,
+                phone_number VARCHAR(255) NULL,
                 department_id INT UNSIGNED NULL,
                 position_id INT UNSIGNED NULL,
                 manager_id INT UNSIGNED NULL,
@@ -177,6 +329,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 employment_type ENUM('full_time', 'part_time', 'contractor') NOT NULL DEFAULT 'full_time',
                 created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                KEY fk_emp_dept (department_id),
+                KEY fk_emp_pos (position_id),
+                KEY fk_emp_mgr (manager_id),
+                KEY fk_emp_loc (location_id),
                 CONSTRAINT fk_emp_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE,
                 CONSTRAINT fk_emp_dept FOREIGN KEY (department_id) REFERENCES departments(department_id) ON DELETE SET NULL,
                 CONSTRAINT fk_emp_pos FOREIGN KEY (position_id) REFERENCES job_positions(position_id) ON DELETE SET NULL,
@@ -191,11 +347,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 employee_id INT UNSIGNED NOT NULL,
                 contact_name VARCHAR(100) NOT NULL,
                 relationship VARCHAR(50) NOT NULL,
-                phone_number VARCHAR(20) NOT NULL,
-                alternate_phone VARCHAR(20) NULL,
-                is_primary BOOLEAN NOT NULL DEFAULT TRUE,
+                phone_number VARCHAR(255) NOT NULL,
+                alternate_phone VARCHAR(255) NULL,
+                is_primary TINYINT(1) NOT NULL DEFAULT 1,
                 created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                KEY fk_ec_employee (employee_id),
                 CONSTRAINT fk_ec_employee FOREIGN KEY (employee_id) REFERENCES employees(employee_id) ON DELETE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -217,6 +374,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 end_date DATE NULL,
                 created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                KEY fk_ch_employee (employee_id),
+                KEY fk_ch_paytype (pay_type_id),
                 CONSTRAINT fk_ch_employee FOREIGN KEY (employee_id) REFERENCES employees(employee_id) ON DELETE CASCADE,
                 CONSTRAINT fk_ch_paytype FOREIGN KEY (pay_type_id) REFERENCES pay_types(pay_type_id) ON DELETE RESTRICT
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -225,7 +384,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             CREATE TABLE leave_types (
                 leave_type_id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
                 type_name VARCHAR(50) NOT NULL UNIQUE,
-                is_paid BOOLEAN NOT NULL DEFAULT TRUE
+                is_paid TINYINT(1) NOT NULL DEFAULT 1
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
             CREATE TABLE leave_balances (
@@ -239,6 +398,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 carryover_hours DECIMAL(6,2) NOT NULL DEFAULT 0.00,
                 created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                KEY fk_lb_leavetype (leave_type_id),
                 CONSTRAINT fk_lb_employee FOREIGN KEY (employee_id) REFERENCES employees(employee_id) ON DELETE CASCADE,
                 CONSTRAINT fk_lb_leavetype FOREIGN KEY (leave_type_id) REFERENCES leave_types(leave_type_id) ON DELETE CASCADE,
                 UNIQUE KEY uq_emp_leave_year (employee_id, leave_type_id, fiscal_year)
@@ -256,6 +416,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 approver_id INT UNSIGNED NULL,
                 created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                KEY fk_lr_employee (employee_id),
+                KEY fk_lr_leavetype (leave_type_id),
+                KEY fk_lr_approver (approver_id),
                 CONSTRAINT fk_lr_employee FOREIGN KEY (employee_id) REFERENCES employees(employee_id) ON DELETE CASCADE,
                 CONSTRAINT fk_lr_leavetype FOREIGN KEY (leave_type_id) REFERENCES leave_types(leave_type_id) ON DELETE CASCADE,
                 CONSTRAINT fk_lr_approver FOREIGN KEY (approver_id) REFERENCES employees(employee_id) ON DELETE SET NULL,
@@ -269,6 +432,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 reason_code ENUM('unexcused', 'tardy', 'no_call_no_show', 'other') NOT NULL DEFAULT 'unexcused',
                 notes TEXT NULL,
                 created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                KEY fk_abs_employee (employee_id),
                 CONSTRAINT fk_abs_employee FOREIGN KEY (employee_id) REFERENCES employees(employee_id) ON DELETE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -276,7 +440,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             CREATE TABLE business_hours (
                 day_id TINYINT UNSIGNED PRIMARY KEY,
                 day_name VARCHAR(10) NOT NULL UNIQUE,
-                is_open BOOLEAN NOT NULL DEFAULT TRUE,
+                is_open TINYINT(1) NOT NULL DEFAULT 1,
                 open_time TIME NULL DEFAULT '08:00:00',
                 close_time TIME NULL DEFAULT '17:00:00',
                 break_duration INT UNSIGNED NOT NULL DEFAULT 60,
@@ -306,6 +470,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 location VARCHAR(100) NULL DEFAULT 'Headquarters',
                 created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                KEY fk_sa_employee (employee_id),
+                KEY fk_sa_template (shift_template_id),
                 CONSTRAINT fk_sa_employee FOREIGN KEY (employee_id) REFERENCES employees(employee_id) ON DELETE CASCADE,
                 CONSTRAINT fk_sa_template FOREIGN KEY (shift_template_id) REFERENCES shift_templates(shift_template_id) ON DELETE SET NULL,
                 INDEX idx_shift_date (shift_date)
@@ -325,6 +491,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 overtime_hours DECIMAL(5,2) NOT NULL DEFAULT 0.00,
                 created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                KEY fk_tal_employee (employee_id),
+                KEY fk_tal_shift (shift_id),
                 CONSTRAINT fk_tal_employee FOREIGN KEY (employee_id) REFERENCES employees(employee_id) ON DELETE CASCADE,
                 CONSTRAINT fk_tal_shift FOREIGN KEY (shift_id) REFERENCES shift_assignments(shift_id) ON DELETE SET NULL,
                 CONSTRAINT chk_clock_times CHECK (clock_out IS NULL OR clock_out >= clock_in)
@@ -346,6 +514,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 waiting_period_days INT UNSIGNED NOT NULL DEFAULT 30,
                 min_weekly_hours DECIMAL(4,2) NOT NULL DEFAULT 30.00,
                 created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                KEY fk_ber_plan (plan_id),
                 CONSTRAINT fk_ber_plan FOREIGN KEY (plan_id) REFERENCES benefit_plans(plan_id) ON DELETE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -360,6 +529,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 end_date DATE NULL,
                 created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                KEY fk_be_employee (employee_id),
+                KEY fk_be_plan (plan_id),
                 CONSTRAINT fk_be_employee FOREIGN KEY (employee_id) REFERENCES employees(employee_id) ON DELETE CASCADE,
                 CONSTRAINT fk_be_plan FOREIGN KEY (plan_id) REFERENCES benefit_plans(plan_id) ON DELETE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -374,6 +545,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 description TEXT NOT NULL,
                 action_plan TEXT NULL,
                 created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                KEY fk_cit_employee (employee_id),
+                KEY fk_cit_issuer (issued_by),
                 CONSTRAINT fk_cit_employee FOREIGN KEY (employee_id) REFERENCES employees(employee_id) ON DELETE CASCADE,
                 CONSTRAINT fk_cit_issuer FOREIGN KEY (issued_by) REFERENCES employees(employee_id) ON DELETE RESTRICT
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -393,6 +566,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 expiration_date DATE NULL,
                 credential_id VARCHAR(100) NULL,
                 created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                KEY fk_ecert_employee (employee_id),
+                KEY fk_ecert_cert (certification_id),
                 CONSTRAINT fk_ecert_employee FOREIGN KEY (employee_id) REFERENCES employees(employee_id) ON DELETE CASCADE,
                 CONSTRAINT fk_ecert_cert FOREIGN KEY (certification_id) REFERENCES certifications(certification_id) ON DELETE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -417,20 +592,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 (4, 'Hybrid', 'Base salary plus commission structure');
 
                 INSERT IGNORE INTO leave_types (leave_type_id, type_name, is_paid) VALUES
-                (1, 'Paid Time Off (PTO)', TRUE),
-                (2, 'Sick Leave', TRUE),
-                (3, 'Unpaid Leave', FALSE),
-                (4, 'Bereavement', TRUE),
-                (5, 'Parental Leave', TRUE);
+                (1, 'Paid Time Off (PTO)', 1),
+                (2, 'Sick Leave', 1),
+                (3, 'Unpaid Leave', 0),
+                (4, 'Bereavement', 1),
+                (5, 'Parental Leave', 1);
 
                 INSERT IGNORE INTO business_hours (day_id, day_name, is_open, open_time, close_time, break_duration, break_start, break_end) VALUES
-                (1, 'Monday', TRUE, '08:00:00', '17:00:00', 60, '12:00:00', '13:00:00'),
-                (2, 'Tuesday', TRUE, '08:00:00', '17:00:00', 60, '12:00:00', '13:00:00'),
-                (3, 'Wednesday', TRUE, '08:00:00', '17:00:00', 60, '12:00:00', '13:00:00'),
-                (4, 'Thursday', TRUE, '08:00:00', '17:00:00', 60, '12:00:00', '13:00:00'),
-                (5, 'Friday', TRUE, '08:00:00', '17:00:00', 60, '12:00:00', '13:00:00'),
-                (6, 'Saturday', FALSE, '09:00:00', '14:00:00', 0, NULL, NULL),
-                (7, 'Sunday', FALSE, '09:00:00', '14:00:00', 0, NULL, NULL);
+                (1, 'Monday', 1, '08:00:00', '17:00:00', 60, '12:00:00', '13:00:00'),
+                (2, 'Tuesday', 1, '08:00:00', '17:00:00', 60, '12:00:00', '13:00:00'),
+                (3, 'Wednesday', 1, '08:00:00', '17:00:00', 60, '12:00:00', '13:00:00'),
+                (4, 'Thursday', 1, '08:00:00', '17:00:00', 60, '12:00:00', '13:00:00'),
+                (5, 'Friday', 1, '08:00:00', '17:00:00', 60, '12:00:00', '13:00:00'),
+                (6, 'Saturday', 0, '09:00:00', '14:00:00', 0, NULL, NULL),
+                (7, 'Sunday', 0, '09:00:00', '14:00:00', 0, NULL, NULL);
             ");
 
             // 5. Seed Optional Demo Baseline Data
@@ -456,36 +631,58 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ");
             }
 
-            // 6. Generate config/db.php Configuration File (with America/Denver timezone default)
+            // 6. Write Database Credentials to .env & Ensure config/db.php Uses config/bootstrap.php
             $configDir = __DIR__ . '/../config';
             if (!is_dir($configDir)) {
                 mkdir($configDir, 0755, true);
             }
 
-            $dbConfigCode = "<?php\n"
-                          . "// config/db.php - Database Connection & Session Initialization\n\n"
-                          . "if (session_status() === PHP_SESSION_NONE) {\n"
-                          . "    session_start();\n"
-                          . "}\n\n"
-                          . "date_default_timezone_set('America/Denver');\n\n"
-                          . "\$dbHost = " . var_export($dbHost, true) . ";\n"
-                          . "\$dbPort = " . var_export($dbPort, true) . ";\n"
-                          . "\$dbName = " . var_export($dbName, true) . ";\n"
-                          . "\$dbUser = " . var_export($dbUser, true) . ";\n"
-                          . "\$dbPass = " . var_export($dbPass, true) . ";\n\n"
-                          . "try {\n"
-                          . "    \$pdo = new PDO(\"mysql:host=\$dbHost;port=\$dbPort;dbname=\$dbName;charset=utf8mb4\", \$dbUser, \$dbPass, [\n"
-                          . "        PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,\n"
-                          . "        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,\n"
-                          . "        PDO::ATTR_EMULATE_PREPARES   => false,\n"
-                          . "    ]);\n"
-                          . "    \$offset = date('P');\n"
-                          . "    \$pdo->exec(\"SET time_zone = '\$offset'\");\n"
-                          . "} catch (PDOException \$e) {\n"
-                          . "    die('Database Connection Error: ' . \$e->getMessage());\n"
-                          . "}\n";
+            $envUpdates = [
+                'DB_HOST'     => $dbHost,
+                'DB_PORT'     => (string) $dbPort,
+                'DB_DATABASE' => $dbName,
+                'DB_USERNAME' => $dbUser,
+                'DB_PASSWORD' => $dbPass,
+                'DB_CHARSET'  => 'utf8mb4',
+            ];
 
-            file_put_contents($configFile, $dbConfigCode);
+            if (!envHasAppKey($envFile)) {
+                $envUpdates['APP_KEY'] = bin2hex(random_bytes(32));
+            }
+
+            upsertEnvFile($envFile, $envUpdates);
+
+            if (!file_exists($configFile) || !str_contains((string) file_get_contents($configFile), 'bootstrap.php')) {
+                $dbConfigCode = "<?php\n"
+                              . "// config/db.php - Database Connection & Session Initialization\n\n"
+                              . "require_once __DIR__ . '/bootstrap.php';\n\n"
+                              . "if (session_status() === PHP_SESSION_NONE) {\n"
+                              . "    session_start();\n"
+                              . "}\n\n"
+                              . "date_default_timezone_set((string) env('APP_TIMEZONE', 'America/Denver'));\n\n"
+                              . "\$dbHost    = (string) env('DB_HOST', '127.0.0.1');\n"
+                              . "\$dbPort    = (int) env('DB_PORT', 3306);\n"
+                              . "\$dbName    = (string) env('DB_DATABASE', 'hrms_db');\n"
+                              . "\$dbUser    = (string) env('DB_USERNAME', '');\n"
+                              . "\$dbPass    = (string) env('DB_PASSWORD', '');\n"
+                              . "\$dbCharset = (string) env('DB_CHARSET', 'utf8mb4');\n\n"
+                              . "try {\n"
+                              . "    \$pdo = new PDO(\"mysql:host=\$dbHost;port=\$dbPort;dbname=\$dbName;charset=\$dbCharset\", \$dbUser, \$dbPass, [\n"
+                              . "        PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,\n"
+                              . "        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,\n"
+                              . "        PDO::ATTR_EMULATE_PREPARES   => false,\n"
+                              . "    ]);\n"
+                              . "    \$offset = date('P');\n"
+                              . "    \$pdo->exec(\"SET time_zone = '\$offset'\");\n"
+                              . "} catch (PDOException \$e) {\n"
+                              . "    error_log('Database connection failed: ' . \$e->getMessage());\n"
+                              . "    die('Database Connection Error: ' . \$e->getMessage());\n"
+                              . "}\n";
+
+                if (file_put_contents($configFile, $dbConfigCode, LOCK_EX) === false) {
+                    throw new RuntimeException('Unable to write config/db.php at ' . $configFile);
+                }
+            }
 
             // Create initial config/business_hours.php array file
             $bizConfigFile = $configDir . '/business_hours.php';
@@ -533,7 +730,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <body>
 <div class="box">
     <h1>Step 1: Database Setup & Master Schema Creation</h1>
-    <p style="color: #718096; font-size: 0.9rem;">Enter your database connection credentials to initialize the schema tables, seed baseline lookups, and configure local settings.</p>
+    <p style="color: #718096; font-size: 0.9rem;">Enter your database connection credentials to initialize the schema tables, seed baseline lookups, write your <code>.env</code> configuration, and configure local settings.</p>
 
     <?php if ($error): ?><div class="alert-danger"><?= htmlspecialchars($error) ?></div><?php endif; ?>
 

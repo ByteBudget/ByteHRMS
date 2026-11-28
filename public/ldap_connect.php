@@ -42,6 +42,8 @@ $success = '';
 $testLog = [];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    verifyCsrf();
+
     $action = $_POST['action'] ?? '';
 
     $host        = trim($_POST['host'] ?? '');
@@ -160,6 +162,7 @@ require_once __DIR__ . '/../includes/header.php';
 
             <div class="card">
                 <form method="POST" action="ldap_connect.php">
+                    <?= csrfField() ?>
                     <h3 style="margin-top: 0; color: #2b6cb0;">Server & Authentication Details</h3>
                     <div class="form-row">
                         <div class="form-group">

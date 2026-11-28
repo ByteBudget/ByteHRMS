@@ -18,6 +18,8 @@ $success = '';
 
 // Handle CRUD Actions
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    verifyCsrf();
+
     $action      = $_POST['action'] ?? '';
     $leaveTypeId = filter_input(INPUT_POST, 'leave_type_id', FILTER_VALIDATE_INT);
     $typeName    = trim($_POST['type_name'] ?? '');
@@ -108,6 +110,7 @@ require_once __DIR__ . '/../includes/header.php';
             <div class="card" style="margin-bottom: 1.5rem;">
                 <h3 style="margin-top: 0; color: #2b6cb0;"><?= $editType ? 'Edit Time Off Category' : 'Add Time Off Category' ?></h3>
                 <form method="POST" action="leave_types.php">
+                    <?= csrfField() ?>
                     <input type="hidden" name="action" value="<?= $editType ? 'update' : 'create' ?>">
                     <?php if ($editType): ?>
                         <input type="hidden" name="leave_type_id" value="<?= $editType['leave_type_id'] ?>">
@@ -171,6 +174,7 @@ require_once __DIR__ . '/../includes/header.php';
                                             <div style="display: flex; gap: 0.5rem; align-items: center;">
                                                 <a href="leave_types.php?edit_id=<?= $lt['leave_type_id'] ?>" class="btn-reset" style="font-size: 0.8rem; padding: 0.25rem 0.6rem; text-decoration: none;">Edit</a>
                                                 <form method="POST" action="leave_types.php" onsubmit="return confirm('Are you sure you want to delete this leave category?');" style="margin: 0;">
+                                                    <?= csrfField() ?>
                                                     <input type="hidden" name="action" value="delete">
                                                     <input type="hidden" name="leave_type_id" value="<?= $lt['leave_type_id'] ?>">
                                                     <button type="submit" style="background: #e53e3e; color: white; border: none; padding: 0.25rem 0.6rem; border-radius: 4px; font-size: 0.8rem; cursor: pointer;">Delete</button>

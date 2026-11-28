@@ -6,7 +6,12 @@ requireLogin();
 
 // Permission check
 if (!hasRole('admin') && !hasRole('manager')) {
-    die("Access Denied: You do not have permission to manage timesheets.");
+    http_response_code(403);
+    $pageTitle = 'Access Denied';
+    require_once __DIR__ . '/../includes/header.php';
+    echo '<div class="container"><div class="alert-danger"><strong>Access Denied:</strong> You do not have permission to manage timesheets.</div></div>';
+    require_once __DIR__ . '/../includes/footer.php';
+    exit;
 }
 
 $error   = '';
@@ -14,8 +19,10 @@ $success = '';
 
 // Handle Manual Time Log Submission / Deletion / Force Clear
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $action     = $_POST['action'] ?? '';
-    $employeeId = filter_input(INPUT_POST, 'employee_id', FILTER_VALIDATE_INT);
+    verifyCsrf();
+
+    $action      = $_POST['action'] ?? '';
+    $employeeId  = filter_input(INPUT_POST, 'employee_id', FILTER_VALIDATE_INT);
     $clockInStr  = $_POST['clock_in'] ?? '';
     $clockOutStr = $_POST['clock_out'] ?? '';
     $breakMins   = (int)($_POST['break_duration_minutes'] ?? 0);
@@ -123,6 +130,7 @@ require_once __DIR__ . '/../includes/header.php';
     <div class="card" style="margin-bottom: 1.5rem;">
         <h3 style="margin-top: 0; color: #2b6cb0; border-bottom: 2px solid #edf2f7; padding-bottom: 0.5rem;">Log Manual Time Entry</h3>
         <form method="POST" action="admin_time_entry.php">
+            <?= csrfField() ?>
             <input type="hidden" name="action" value="create_manual_entry">
 
             <div class="form-row" style="display: flex; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem;">
@@ -163,6 +171,7 @@ require_once __DIR__ . '/../includes/header.php';
         <h3 style="margin-top: 0; color: #9b2c2c; border-bottom: 2px solid #fed7d7; padding-bottom: 0.5rem;">Wipe Employee Attendance Logs</h3>
         <p style="font-size: 0.85rem; color: #742a2a; margin-bottom: 1rem;">Use this option to purge stuck, orphaned, or corrupted punch logs for a given employee.</p>
         <form method="POST" action="admin_time_entry.php" onsubmit="return confirm('WARNING: Are you sure you want to permanently delete ALL attendance logs for this employee?');" style="display: flex; gap: 1rem; align-items: center; flex-wrap: wrap;">
+            <?= csrfField() ?>
             <input type="hidden" name="action" value="clear_all_employee_hours">
             
             <select name="employee_id" required style="max-width: 300px; padding: 0.5rem; border: 1px solid #cbd5e0; border-radius: 4px;">
@@ -218,6 +227,7 @@ require_once __DIR__ . '/../includes/header.php';
                                 <td><?= ($log['overtime_hours'] > 0) ? '<span style="color:#e53e3e; font-weight:600;">' . number_format($log['overtime_hours'], 2) . ' hrs</span>' : '0.00' ?></td>
                                 <td>
                                     <form method="POST" action="admin_time_entry.php" onsubmit="return confirm('Are you sure you want to delete log #<?= $log['log_id'] ?>?');">
+                                        <?= csrfField() ?>
                                         <input type="hidden" name="action" value="delete_entry">
                                         <input type="hidden" name="log_id" value="<?= $log['log_id'] ?>">
                                         <button type="submit" style="background:none; border:none; color:#e53e3e; cursor:pointer; text-decoration:underline; font-size:0.8rem;">Delete Log</button>

@@ -2,6 +2,12 @@
 // public/login.php - Hybrid Local & LDAP Authentication Handler
 require_once __DIR__ . '/../includes/auth.php';
 
+// Redirect immediately if user already has an active session
+if (!empty($_SESSION['user_id'])) {
+    header('Location: dashboard.php');
+    exit;
+}
+
 $error = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -49,16 +55,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $roleStmt->execute(['uid' => $user['user_id']]);
                 $roles = $roleStmt->fetchAll(PDO::FETCH_COLUMN);
 
-                // Fetch Employee First Name for session
-                $empStmt = $pdo->prepare('SELECT first_name FROM employees WHERE user_id = :uid LIMIT 1');
+                // Fetch Employee ID, First Name, and Last Name for session
+                $empStmt = $pdo->prepare('SELECT employee_id, first_name, last_name FROM employees WHERE user_id = :uid LIMIT 1');
                 $empStmt->execute(['uid' => $user['user_id']]);
                 $emp = $empStmt->fetch();
 
+                // Regenerate session ID to prevent session fixation
+                session_regenerate_id(true);
+
                 // Set Session State
-                $_SESSION['user_id']    = $user['user_id'];
-                $_SESSION['username']   = $user['username'];
-                $_SESSION['first_name'] = $emp['first_name'] ?? $user['username'];
-                $_SESSION['roles']      = $roles;
+                $_SESSION['user_id']     = $user['user_id'];
+                $_SESSION['employee_id'] = $emp['employee_id'] ?? null;
+                $_SESSION['username']    = $user['username'];
+                $_SESSION['first_name']  = $emp['first_name'] ?? $user['username'];
+                $_SESSION['last_name']   = $emp['last_name'] ?? '';
+                $_SESSION['roles']       = $roles;
 
                 header('Location: dashboard.php');
                 exit;

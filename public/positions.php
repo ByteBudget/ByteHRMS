@@ -17,6 +17,8 @@ $error = '';
 $success = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    verifyCsrf();
+
     $action = $_POST['action'] ?? '';
     $posId  = filter_input(INPUT_POST, 'position_id', FILTER_VALIDATE_INT);
     $title  = trim($_POST['job_title'] ?? '');
@@ -82,6 +84,7 @@ require_once __DIR__ . '/../includes/header.php';
             <div class="card" style="margin-bottom: 1.5rem;">
                 <h3 style="margin-top: 0; color: #2b6cb0;"><?= $editPos ? 'Edit Job Position' : 'Add New Job Position' ?></h3>
                 <form method="POST" action="positions.php">
+                    <?= csrfField() ?>
                     <input type="hidden" name="action" value="<?= $editPos ? 'update' : 'create' ?>">
                     <?php if ($editPos): ?>
                         <input type="hidden" name="position_id" value="<?= $editPos['position_id'] ?>">
@@ -105,7 +108,7 @@ require_once __DIR__ . '/../includes/header.php';
                     <div style="display: flex; gap: 0.5rem; margin-top: 1rem;">
                         <button type="submit" class="btn-submit"><?= $editPos ? 'Save Changes' : 'Save Position' ?></button>
                         <?php if ($editPos): ?>
-                            <a href="positions.php" class="btn-reset" style="text-align: center; text-decoration: none;">Cancel</a>
+                            <a href="positions.php" class="btn-reset" style="text-decoration: none; text-align: center;">Cancel</a>
                         <?php endif; ?>
                     </div>
                 </form>
@@ -136,6 +139,7 @@ require_once __DIR__ . '/../includes/header.php';
                                             <div style="display: flex; gap: 0.5rem; align-items: center;">
                                                 <a href="positions.php?edit_id=<?= $pos['position_id'] ?>" class="btn-reset" style="font-size: 0.8rem; padding: 0.25rem 0.6rem; text-decoration: none;">Edit</a>
                                                 <form method="POST" action="positions.php" onsubmit="return confirm('Are you sure you want to delete this position?');" style="margin: 0;">
+                                                    <?= csrfField() ?>
                                                     <input type="hidden" name="action" value="delete">
                                                     <input type="hidden" name="position_id" value="<?= $pos['position_id'] ?>">
                                                     <button type="submit" style="background: #e53e3e; color: white; border: none; padding: 0.25rem 0.6rem; border-radius: 4px; font-size: 0.8rem; cursor: pointer;">Delete</button>

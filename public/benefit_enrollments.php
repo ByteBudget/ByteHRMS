@@ -18,6 +18,8 @@ $success = '';
 
 // Handle Enrollment Creation, Update, or Deletion
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    verifyCsrf();
+
     $action                = $_POST['action'] ?? '';
     $enrollmentId          = filter_input(INPUT_POST, 'enrollment_id', FILTER_VALIDATE_INT);
     $employeeId            = filter_input(INPUT_POST, 'employee_id', FILTER_VALIDATE_INT);
@@ -151,6 +153,7 @@ require_once __DIR__ . '/../includes/header.php';
             <div class="card" style="margin-bottom: 1.5rem;">
                 <h3 style="margin-top: 0; color: #2b6cb0;"><?= $editEnr ? 'Edit Benefit Enrollment' : 'Enroll Employee in Plan' ?></h3>
                 <form method="POST" action="benefit_enrollments.php">
+                    <?= csrfField() ?>
                     <input type="hidden" name="action" value="<?= $editEnr ? 'update' : 'create' ?>">
                     <?php if ($editEnr): ?>
                         <input type="hidden" name="enrollment_id" value="<?= $editEnr['enrollment_id'] ?>">
@@ -261,6 +264,7 @@ require_once __DIR__ . '/../includes/header.php';
                                             <div style="display: flex; gap: 0.5rem; align-items: center;">
                                                 <a href="benefit_enrollments.php?edit_id=<?= $enr['enrollment_id'] ?>" class="btn-reset" style="font-size: 0.8rem; padding: 0.25rem 0.6rem; text-decoration: none;">Edit</a>
                                                 <form method="POST" action="benefit_enrollments.php" onsubmit="return confirm('Delete this enrollment record?');" style="margin: 0;">
+                                                    <?= csrfField() ?>
                                                     <input type="hidden" name="action" value="delete">
                                                     <input type="hidden" name="enrollment_id" value="<?= $enr['enrollment_id'] ?>">
                                                     <button type="submit" style="background: #e53e3e; color: white; border: none; padding: 0.25rem 0.6rem; border-radius: 4px; font-size: 0.8rem; cursor: pointer;">Remove</button>

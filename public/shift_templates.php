@@ -18,6 +18,8 @@ $success = '';
 
 // Handle Form Submissions (Create, Update, Delete Shift Template)
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    verifyCsrf();
+
     $action     = $_POST['action'] ?? 'create';
     $templateId = filter_input(INPUT_POST, 'shift_template_id', FILTER_VALIDATE_INT);
 
@@ -117,6 +119,7 @@ require_once __DIR__ . '/../includes/header.php';
                     <?= $editTemplate ? 'Edit Shift Template' : 'Create Shift Template' ?>
                 </h3>
                 <form method="POST" action="shift_templates.php">
+                    <?= csrfField() ?>
                     <input type="hidden" name="action" value="<?= $editTemplate ? 'update' : 'create' ?>">
                     <?php if ($editTemplate): ?>
                         <input type="hidden" name="shift_template_id" value="<?= $editTemplate['shift_template_id'] ?>">
@@ -180,6 +183,7 @@ require_once __DIR__ . '/../includes/header.php';
                                             <div class="action-buttons">
                                                 <a href="shift_templates.php?edit_id=<?= $st['shift_template_id'] ?>" class="btn-edit">Edit</a>
                                                 <form method="POST" action="shift_templates.php" onsubmit="return confirm('Are you sure you want to delete this shift template?');">
+                                                    <?= csrfField() ?>
                                                     <input type="hidden" name="action" value="delete">
                                                     <input type="hidden" name="shift_template_id" value="<?= $st['shift_template_id'] ?>">
                                                     <button type="submit" class="btn-delete">Delete</button>

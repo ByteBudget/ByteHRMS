@@ -67,6 +67,8 @@ $success = '';
 
 // Handle Leave Request Submission
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    verifyCsrf();
+
     $leaveTypeId = filter_input(INPUT_POST, 'leave_type_id', FILTER_VALIDATE_INT);
     $startDate   = $_POST['start_date'] ?? '';
     $endDate     = $_POST['end_date'] ?? '';
@@ -167,6 +169,7 @@ require_once __DIR__ . '/../includes/header.php';
         <div class="card" style="flex: 1;">
             <h3 style="margin-top: 0; color: #2b6cb0;">Submit New Request</h3>
             <form method="POST" action="request_leave.php">
+                <?= csrfField() ?>
                 <div class="form-group">
                     <label for="leave_type_id">Time Off Type *</label>
                     <select id="leave_type_id" name="leave_type_id" required style="width: 100%; padding: 0.5rem; border: 1px solid #cbd5e0; border-radius: 4px;">

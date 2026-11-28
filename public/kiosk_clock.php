@@ -1,6 +1,6 @@
 <?php
 // public/kiosk_clock.php - 2-Step Employee Directory & PIN Punch Kiosk
-require_once __DIR__ . '/../config/db.php';
+require_once __DIR__ . '/../includes/auth.php';
 
 $error = '';
 $success = '';
@@ -23,6 +23,8 @@ $activeEmployeesStmt = $pdo->query('
 $employeeDirectory = $activeEmployeesStmt->fetchAll();
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    verifyCsrf();
+
     $postStep = (int)($_POST['step'] ?? 1);
     $userId   = filter_input(INPUT_POST, 'user_id', FILTER_VALIDATE_INT);
     $pin      = trim($_POST['pin_code'] ?? '');
@@ -213,6 +215,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <?php if (!$autoReset && $step === 1): ?>
         <!-- PAGE 1: EMPLOYEE SELECTION & PIN ENTRY -->
         <form id="kioskFormStep1" method="POST" action="kiosk_clock.php">
+            <?= csrfField() ?>
             <input type="hidden" name="step" value="1">
             <input type="hidden" name="pin_code" id="pin_code" value="">
 
@@ -256,6 +259,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         </div>
 
         <form id="kioskFormStep2" method="POST" action="kiosk_clock.php">
+            <?= csrfField() ?>
             <input type="hidden" name="step" value="2">
             <input type="hidden" name="user_id" value="<?= $employeeData['user_id'] ?>">
             <input type="hidden" name="pin_code" value="<?= htmlspecialchars($_POST['pin_code'] ?? '') ?>">

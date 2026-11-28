@@ -18,8 +18,10 @@ $success = '';
 
 // Handle Form Submissions (Create / Update / Delete)
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $action  = $_POST['action'] ?? '';
-    $deptId  = filter_input(INPUT_POST, 'department_id', FILTER_VALIDATE_INT);
+    verifyCsrf();
+
+    $action   = $_POST['action'] ?? '';
+    $deptId   = filter_input(INPUT_POST, 'department_id', FILTER_VALIDATE_INT);
     $deptName = trim($_POST['department_name'] ?? '');
     $parentId = !empty($_POST['parent_department_id']) ? (int)$_POST['parent_department_id'] : null;
 
@@ -90,6 +92,7 @@ require_once __DIR__ . '/../includes/header.php';
             <div class="card" style="margin-bottom: 1.5rem;">
                 <h3 style="margin-top: 0; color: #2b6cb0;"><?= $editDept ? 'Edit Department' : 'Add Department' ?></h3>
                 <form method="POST" action="departments.php">
+                    <?= csrfField() ?>
                     <input type="hidden" name="action" value="<?= $editDept ? 'update' : 'create' ?>">
                     <?php if ($editDept): ?>
                         <input type="hidden" name="department_id" value="<?= $editDept['department_id'] ?>">
@@ -146,6 +149,7 @@ require_once __DIR__ . '/../includes/header.php';
                                             <div style="display: flex; gap: 0.5rem; align-items: center;">
                                                 <a href="departments.php?edit_id=<?= $dept['department_id'] ?>" class="btn-reset" style="font-size: 0.8rem; padding: 0.25rem 0.6rem; text-decoration: none;">Edit</a>
                                                 <form method="POST" action="departments.php" onsubmit="return confirm('Are you sure you want to delete this department?');" style="margin: 0;">
+                                                    <?= csrfField() ?>
                                                     <input type="hidden" name="action" value="delete">
                                                     <input type="hidden" name="department_id" value="<?= $dept['department_id'] ?>">
                                                     <button type="submit" style="background: #e53e3e; color: white; border: none; padding: 0.25rem 0.6rem; border-radius: 4px; font-size: 0.8rem; cursor: pointer;">Delete</button>
