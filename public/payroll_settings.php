@@ -50,6 +50,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $exportCode = "<?php\n// config/payroll_settings.php - Company Payroll Configuration\n\nreturn " . var_export($updatedSettings, true) . ";\n";
 
         if (@file_put_contents($configFile, $exportCode) !== false) {
+            logAudit(
+                $pdo,
+                'payroll.updated',
+                'payroll_settings',
+                null,
+                'Updated payroll and pay period settings (' . $frequency . ', OT ' . $otMultiplier . 'x)',
+                $payrollSettings,
+                $updatedSettings
+            );
+
             $payrollSettings = $updatedSettings;
             $success = 'Payroll and pay period settings saved successfully.';
         } else {

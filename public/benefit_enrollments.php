@@ -25,15 +25,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $employeeId            = filter_input(INPUT_POST, 'employee_id', FILTER_VALIDATE_INT);
     $planId                = filter_input(INPUT_POST, 'plan_id', FILTER_VALIDATE_INT);
     $coverageTier          = $_POST['coverage_tier'] ?? 'individual';
-    $employeeContribution = (float)($_POST['employee_contribution'] ?? 0.00);
-    $employerContribution = (float)($_POST['employer_contribution'] ?? 0.00);
+    $employeeContribution  = (float)($_POST['employee_contribution'] ?? 0.00);
+    $employerContribution  = (float)($_POST['employer_contribution'] ?? 0.00);
     $startDate             = $_POST['start_date'] ?? date('Y-m-d');
     $endDate               = !empty($_POST['end_date']) ? $_POST['end_date'] : null;
 
     if ($action === 'delete' && $enrollmentId) {
         try {
+            $oldStmt = $pdo->prepare('
+                SELECT enrollment_id, employee_id, plan_id, coverage_tier, employee_contribution, employer_contribution, start_date, end_date
+                FROM benefit_enrollments
+                WHERE enrollment_id = :id
+                LIMIT 1
+            ');
+            $oldStmt->execute(['id' => $enrollmentId]);
+            $oldRow = $oldStmt->fetch(PDO::FETCH_ASSOC);
+
             $stmt = $pdo->prepare('DELETE FROM benefit_enrollments WHERE enrollment_id = :id');
             $stmt->execute(['id' => $enrollmentId]);
+
+            if ($oldRow && $stmt->rowCount() > 0) {
+                logAudit(
+                    $pdo,
+                    'benefit_enrollment.deleted',
+                    'benefit_enrollment',
+                    $enrollmentId,
+                    'Deleted benefit enrollment #' . $enrollmentId . ' for employee #' . $oldRow['employee_id'],
+                    $oldRow,
+                    null
+                );
+            }
+
             $success = 'Benefit enrollment record deleted successfully!';
         } catch (Exception $e) {
             $error = 'Failed to delete enrollment: ' . $e->getMessage();
@@ -43,6 +65,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $error = 'Employee, benefit plan, and start date are required.';
         } else {
             try {
+                $oldStmt = $pdo->prepare('
+                    SELECT enrollment_id, employee_id, plan_id, coverage_tier, employee_contribution, employer_contribution, start_date, end_date
+                    FROM benefit_enrollments
+                    WHERE enrollment_id = :id
+                    LIMIT 1
+                ');
+                $oldStmt->execute(['id' => $enrollmentId]);
+                $oldRow = $oldStmt->fetch(PDO::FETCH_ASSOC) ?: null;
+
                 $stmt = $pdo->prepare('
                     UPDATE benefit_enrollments 
                     SET employee_id = :emp_id, plan_id = :plan_id, coverage_tier = :tier, 
@@ -60,6 +91,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'end_date'     => $endDate,
                     'id'           => $enrollmentId
                 ]);
+
+                logAudit(
+                    $pdo,
+                    'benefit_enrollment.updated',
+                    'benefit_enrollment',
+                    $enrollmentId,
+                    'Updated benefit enrollment #' . $enrollmentId . ' for employee #' . $employeeId,
+                    $oldRow,
+                    [
+                        'enrollment_id'         => $enrollmentId,
+                        'employee_id'           => $employeeId,
+                        'plan_id'               => $planId,
+                        'coverage_tier'         => $coverageTier,
+                        'employee_contribution' => $employeeContribution,
+                        'employer_contribution' => $employerContribution,
+                        'start_date'            => $startDate,
+                        'end_date'              => $endDate,
+                    ]
+                );
+
                 $success = 'Enrollment updated successfully!';
             } catch (Exception $e) {
                 $error = 'Failed to update enrollment: ' . $e->getMessage();
@@ -86,6 +137,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'start_date'   => $startDate,
                     'end_date'     => $endDate
                 ]);
+                $newEnrollmentId = $pdo->lastInsertId();
+
+                logAudit(
+                    $pdo,
+                    'benefit_enrollment.created',
+                    'benefit_enrollment',
+                    $newEnrollmentId,
+                    'Enrolled employee #' . $employeeId . ' in benefit plan #' . $planId . ' (enrollment #' . $newEnrollmentId . ')',
+                    null,
+                    [
+                        'enrollment_id'         => (int)$newEnrollmentId,
+                        'employee_id'           => $employeeId,
+                        'plan_id'               => $planId,
+                        'coverage_tier'         => $coverageTier,
+                        'employee_contribution' => $employeeContribution,
+                        'employer_contribution' => $employerContribution,
+                        'start_date'            => $startDate,
+                        'end_date'              => $endDate,
+                    ]
+                );
+
                 $success = 'Employee enrolled in benefit plan successfully!';
             } catch (Exception $e) {
                 $error = 'Failed to save enrollment: ' . $e->getMessage();

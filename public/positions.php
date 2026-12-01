@@ -27,8 +27,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($action === 'delete' && $posId) {
         try {
+            $beforeStmt = $pdo->prepare('SELECT * FROM job_positions WHERE position_id = :id LIMIT 1');
+            $beforeStmt->execute(['id' => $posId]);
+            $beforeRow = $beforeStmt->fetch(PDO::FETCH_ASSOC);
+
             $stmt = $pdo->prepare('DELETE FROM job_positions WHERE position_id = :id');
             $stmt->execute(['id' => $posId]);
+
+            if ($stmt->rowCount() > 0) {
+                logAudit(
+                    $pdo,
+                    'position.deleted',
+                    'position',
+                    $posId,
+                    'Deleted job position: ' . ($beforeRow['job_title'] ?? ('#' . $posId)),
+                    $beforeRow ?: ['position_id' => $posId],
+                    null
+                );
+            }
+
             $success = 'Job position deleted successfully.';
         } catch (Exception $e) {
             $error = 'Failed to delete position: ' . $e->getMessage();
@@ -39,10 +56,47 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($action === 'create') {
             $stmt = $pdo->prepare('INSERT INTO job_positions (job_title, min_salary, max_salary) VALUES (:title, :min, :max)');
             $stmt->execute(['title' => $title, 'min' => $minSal, 'max' => $maxSal]);
+            $newPosId = (int)$pdo->lastInsertId();
+
+            logAudit(
+                $pdo,
+                'position.created',
+                'position',
+                $newPosId,
+                'Created job position: ' . $title,
+                null,
+                [
+                    'position_id' => $newPosId,
+                    'job_title'   => $title,
+                    'min_salary'  => $minSal,
+                    'max_salary'  => $maxSal,
+                ]
+            );
+
             $success = 'Job position created successfully.';
         } elseif ($action === 'update' && $posId) {
+            $beforeStmt = $pdo->prepare('SELECT * FROM job_positions WHERE position_id = :id LIMIT 1');
+            $beforeStmt->execute(['id' => $posId]);
+            $beforeRow = $beforeStmt->fetch(PDO::FETCH_ASSOC);
+
             $stmt = $pdo->prepare('UPDATE job_positions SET job_title = :title, min_salary = :min, max_salary = :max WHERE position_id = :id');
             $stmt->execute(['title' => $title, 'min' => $minSal, 'max' => $maxSal, 'id' => $posId]);
+
+            logAudit(
+                $pdo,
+                'position.updated',
+                'position',
+                $posId,
+                'Updated job position: ' . $title,
+                $beforeRow ?: null,
+                [
+                    'position_id' => $posId,
+                    'job_title'   => $title,
+                    'min_salary'  => $minSal,
+                    'max_salary'  => $maxSal,
+                ]
+            );
+
             $success = 'Job position updated successfully.';
         }
     } else {

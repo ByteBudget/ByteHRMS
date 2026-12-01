@@ -8,6 +8,12 @@ $userId  = $_SESSION['user_id'];
 $error   = '';
 $success = '';
 
+// Check current user status for PIN setup
+$userStmt = $pdo->prepare('SELECT is_pin_set FROM users WHERE user_id = :id LIMIT 1');
+$userStmt->execute(['id' => $userId]);
+$userRecord = $userStmt->fetch();
+$isPinSet = (bool)($userRecord['is_pin_set'] ?? false);
+
 // Handle Settings Form Submissions
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verifyCsrf();
@@ -39,6 +45,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         'hash' => $newHash,
                         'id'   => $userId
                     ]);
+
+                    logAudit(
+                        $pdo,
+                        'user.password_changed',
+                        'user',
+                        (int)$userId,
+                        'Updated account password',
+                        null,
+                        ['password_updated' => true]
+                    );
+
                     $success = 'Your password has been updated successfully!';
                 } else {
                     $error = 'Your current password was entered incorrectly.';
@@ -59,12 +76,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $error = 'PIN and PIN confirmation do not match.';
         } else {
             try {
+                $hadPin = $isPinSet;
                 $pinHash = password_hash($pin, PASSWORD_DEFAULT);
                 $stmt = $pdo->prepare('UPDATE users SET pin_code = :pin, is_pin_set = TRUE WHERE user_id = :id');
                 $stmt->execute([
                     'pin' => $pinHash,
                     'id'  => $userId
                 ]);
+
+                logAudit(
+                    $pdo,
+                    'user.pin_updated',
+                    'user',
+                    (int)$userId,
+                    $hadPin ? 'Updated 4-digit quick punch PIN' : 'Configured 4-digit quick punch PIN',
+                    ['is_pin_set' => $hadPin],
+                    ['is_pin_set' => true]
+                );
+
+                $isPinSet = true;
                 $success = 'Your 4-digit Quick Punch PIN has been updated successfully!';
             } catch (Exception $e) {
                 $error = 'Failed to update PIN: ' . $e->getMessage();
@@ -72,12 +102,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 }
-
-// Check current user status for PIN setup
-$userStmt = $pdo->prepare('SELECT is_pin_set FROM users WHERE user_id = :id LIMIT 1');
-$userStmt->execute(['id' => $userId]);
-$userRecord = $userStmt->fetch();
-$isPinSet = (bool)($userRecord['is_pin_set'] ?? false);
 
 $pageTitle = 'Account Settings & Administration';
 require_once __DIR__ . '/../includes/header.php';

@@ -22,16 +22,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'delet
 
     $empId = filter_input(INPUT_POST, 'employee_id', FILTER_VALIDATE_INT);
     if ($empId) {
-        // Fetch target employee and user account details
-        $stmt = $pdo->prepare('SELECT user_id FROM employees WHERE employee_id = :id LIMIT 1');
+        // Fetch target employee and user account details before deletion for audit snapshot
+        $stmt = $pdo->prepare('
+            SELECT e.employee_id, e.user_id, e.first_name, e.last_name, e.work_email,
+                   e.department_id, e.position_id, e.employment_status, e.employment_type,
+                   u.username
+            FROM employees e
+            LEFT JOIN users u ON e.user_id = u.user_id
+            WHERE e.employee_id = :id
+            LIMIT 1
+        ');
         $stmt->execute(['id' => $empId]);
-        $targetEmp = $stmt->fetch();
+        $targetEmp = $stmt->fetch(PDO::FETCH_ASSOC);
         $targetUserId = $targetEmp['user_id'] ?? null;
 
         // Safeguard Rule: Prevent current logged-in user from deleting their own record or user account
         if ($empId == $_SESSION['employee_id'] || ($targetUserId && $targetUserId == $_SESSION['user_id'])) {
             $error = 'Action denied: You cannot delete your own employee record or login account while signed in.';
-        } else {
+            logAudit(
+                $pdo,
+                'employee.delete_blocked',
+                'employee',
+                $empId,
+                'Blocked self-deletion attempt on employee #' . $empId
+            );
+        } elseif ($targetEmp) {
             try {
                 $pdo->beginTransaction();
 
@@ -46,6 +61,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'delet
                 }
 
                 $pdo->commit();
+
+                $fullName = trim(($targetEmp['first_name'] ?? '') . ' ' . ($targetEmp['last_name'] ?? ''));
+                logAudit(
+                    $pdo,
+                    'employee.deleted',
+                    'employee',
+                    $empId,
+                    'Deleted employee #' . $empId . ' (' . $fullName . ')' . ($targetUserId ? ' and linked user account #' . $targetUserId : ''),
+                    [
+                        'employee_id'       => (int)$targetEmp['employee_id'],
+                        'first_name'        => $targetEmp['first_name'],
+                        'last_name'         => $targetEmp['last_name'],
+                        'work_email'        => $targetEmp['work_email'],
+                        'department_id'     => $targetEmp['department_id'] !== null ? (int)$targetEmp['department_id'] : null,
+                        'position_id'       => $targetEmp['position_id'] !== null ? (int)$targetEmp['position_id'] : null,
+                        'employment_status' => $targetEmp['employment_status'],
+                        'employment_type'   => $targetEmp['employment_type'],
+                        'user_id'           => $targetUserId ? (int)$targetUserId : null,
+                        'username'          => $targetEmp['username'] ?? null,
+                    ],
+                    null
+                );
+
                 $success = 'Employee record and user account deleted successfully!';
             } catch (Exception $e) {
                 if ($pdo->inTransaction()) {

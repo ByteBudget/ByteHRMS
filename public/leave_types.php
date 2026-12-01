@@ -27,8 +27,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($action === 'delete' && $leaveTypeId) {
         try {
+            $oldStmt = $pdo->prepare('SELECT leave_type_id, type_name, is_paid FROM leave_types WHERE leave_type_id = :id LIMIT 1');
+            $oldStmt->execute(['id' => $leaveTypeId]);
+            $oldType = $oldStmt->fetch(PDO::FETCH_ASSOC);
+
             $stmt = $pdo->prepare('DELETE FROM leave_types WHERE leave_type_id = :id');
             $stmt->execute(['id' => $leaveTypeId]);
+
+            if ($oldType && $stmt->rowCount() > 0) {
+                logAudit(
+                    $pdo,
+                    'leave_type.deleted',
+                    'leave_type',
+                    $leaveTypeId,
+                    'Deleted leave category "' . $oldType['type_name'] . '" (#' . $leaveTypeId . ')',
+                    $oldType,
+                    null
+                );
+            }
+
             $success = 'Leave category deleted successfully.';
         } catch (Exception $e) {
             $error = 'Failed to delete leave category (check if active employee balances or requests exist).';
@@ -36,8 +53,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($action === 'update' && $leaveTypeId) {
         if (!empty($typeName)) {
             try {
+                $oldStmt = $pdo->prepare('SELECT leave_type_id, type_name, is_paid FROM leave_types WHERE leave_type_id = :id LIMIT 1');
+                $oldStmt->execute(['id' => $leaveTypeId]);
+                $oldType = $oldStmt->fetch(PDO::FETCH_ASSOC) ?: null;
+
                 $stmt = $pdo->prepare('UPDATE leave_types SET type_name = :name, is_paid = :is_paid WHERE leave_type_id = :id');
                 $stmt->execute(['name' => $typeName, 'is_paid' => $isPaid, 'id' => $leaveTypeId]);
+
+                logAudit(
+                    $pdo,
+                    'leave_type.updated',
+                    'leave_type',
+                    $leaveTypeId,
+                    'Updated leave category "' . $typeName . '" (#' . $leaveTypeId . ')',
+                    $oldType,
+                    [
+                        'leave_type_id' => $leaveTypeId,
+                        'type_name'     => $typeName,
+                        'is_paid'       => $isPaid,
+                    ]
+                );
+
                 $success = 'Leave category updated successfully.';
             } catch (Exception $e) {
                 $error = 'Failed to update: ' . $e->getMessage();
@@ -50,6 +86,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             try {
                 $stmt = $pdo->prepare('INSERT INTO leave_types (type_name, is_paid) VALUES (:name, :is_paid)');
                 $stmt->execute(['name' => $typeName, 'is_paid' => $isPaid]);
+                $newTypeId = $pdo->lastInsertId();
+
+                logAudit(
+                    $pdo,
+                    'leave_type.created',
+                    'leave_type',
+                    $newTypeId,
+                    'Created leave category "' . $typeName . '" (#' . $newTypeId . ')',
+                    null,
+                    [
+                        'leave_type_id' => (int)$newTypeId,
+                        'type_name'     => $typeName,
+                        'is_paid'       => $isPaid,
+                    ]
+                );
+
                 $success = 'Leave category created successfully.';
             } catch (Exception $e) {
                 $error = 'Failed to create category: ' . $e->getMessage();

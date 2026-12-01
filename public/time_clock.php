@@ -66,6 +66,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     VALUES (:emp_id, :shift_id, NOW(), "clocked_in")
                 ');
                 $ins->execute(['emp_id' => $employeeId, 'shift_id' => $shiftId]);
+                $newLogId = $pdo->lastInsertId();
+
+                logAudit(
+                    $pdo,
+                    'attendance.clock_in',
+                    'time_attendance_log',
+                    $newLogId,
+                    'Employee #' . $employeeId . ' clocked in (log #' . $newLogId . ')',
+                    null,
+                    [
+                        'log_id'      => (int)$newLogId,
+                        'employee_id' => (int)$employeeId,
+                        'shift_id'    => $shiftId ? (int)$shiftId : null,
+                        'log_status'  => 'clocked_in',
+                    ]
+                );
+
                 $success = 'Successfully clocked IN at ' . date('g:i A') . '.';
             }
         } elseif ($action === 'start_break') {
@@ -78,6 +95,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     WHERE log_id = :id
                 ');
                 $upd->execute(['id' => $activeLog['log_id']]);
+
+                logAudit(
+                    $pdo,
+                    'attendance.break_start',
+                    'time_attendance_log',
+                    $activeLog['log_id'],
+                    'Employee #' . $employeeId . ' started break (log #' . $activeLog['log_id'] . ')',
+                    ['log_status' => $activeLog['log_status']],
+                    [
+                        'log_id'      => (int)$activeLog['log_id'],
+                        'employee_id' => (int)$employeeId,
+                        'log_status'  => 'on_break',
+                    ]
+                );
+
                 $success = 'Break started at ' . date('g:i A') . '.';
             }
         } elseif ($action === 'end_break') {
@@ -97,6 +129,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     WHERE log_id = :id
                 ');
                 $upd->execute(['b_mins' => $totalMins, 'id' => $activeLog['log_id']]);
+
+                logAudit(
+                    $pdo,
+                    'attendance.break_end',
+                    'time_attendance_log',
+                    $activeLog['log_id'],
+                    'Employee #' . $employeeId . ' ended break (+' . $addedMins . ' mins, log #' . $activeLog['log_id'] . ')',
+                    [
+                        'log_status'             => 'on_break',
+                        'break_duration_minutes' => (int)$activeLog['break_duration_minutes'],
+                    ],
+                    [
+                        'log_id'                 => (int)$activeLog['log_id'],
+                        'employee_id'            => (int)$employeeId,
+                        'log_status'             => 'clocked_in',
+                        'added_break_minutes'    => (int)$addedMins,
+                        'break_duration_minutes' => $totalMins,
+                    ]
+                );
+
                 $success = 'Break ended at ' . date('g:i A') . '.';
             }
         } elseif ($action === 'clock_out') {
@@ -132,6 +184,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'ot_h'    => $overtimeHours,
                     'id'      => $activeLog['log_id']
                 ]);
+
+                logAudit(
+                    $pdo,
+                    'attendance.clock_out',
+                    'time_attendance_log',
+                    $activeLog['log_id'],
+                    'Employee #' . $employeeId . ' clocked out (' . $totalHours . ' net hrs, log #' . $activeLog['log_id'] . ')',
+                    [
+                        'log_status'             => $activeLog['log_status'],
+                        'break_duration_minutes' => (int)$activeLog['break_duration_minutes'],
+                    ],
+                    [
+                        'log_id'                 => (int)$activeLog['log_id'],
+                        'employee_id'            => (int)$employeeId,
+                        'log_status'             => 'clocked_out',
+                        'break_duration_minutes' => $breakMins,
+                        'total_hours_worked'     => $totalHours,
+                        'overtime_hours'         => $overtimeHours,
+                    ]
+                );
+
                 $success = "Successfully clocked OUT at " . date('g:i A') . ". Total Net Hours: {$totalHours} hrs.";
             }
         }

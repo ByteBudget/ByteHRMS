@@ -111,6 +111,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'reason'     => $reason,
                     'status'     => $status
                 ]);
+                $newRequestId = $pdo->lastInsertId();
 
                 // If approved immediately, deduct from employee balance and remove overlapping shifts from roster
                 if ($isApproved) {
@@ -141,6 +142,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
 
                 $pdo->commit();
+
+                logAudit(
+                    $pdo,
+                    'leave.manual_added',
+                    'leave_request',
+                    $newRequestId,
+                    'Manually logged ' . $totalHours . 'h (' . $status . ') time off for employee #' . $employeeId . ' (' . $startDate . ' to ' . $endDate . ')',
+                    null,
+                    [
+                        'request_id'       => (int)$newRequestId,
+                        'employee_id'      => $employeeId,
+                        'leave_type_id'    => $leaveTypeId,
+                        'start_date'       => $startDate,
+                        'end_date'         => $endDate,
+                        'total_hours'      => $totalHours,
+                        'calculation_mode' => $calculationMode,
+                        'status'           => $status,
+                        'removed_shifts'   => $removedShifts,
+                        'reason'           => $reason !== '' ? $reason : null,
+                    ]
+                );
+
                 $success = "Time off entry logged successfully ({$totalHours} net hours assigned).";
                 if ($isApproved && $removedShifts > 0) {
                     $success .= " Removed {$removedShifts} conflicting shift(s) from the roster.";

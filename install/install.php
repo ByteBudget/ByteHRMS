@@ -188,10 +188,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
             ]);
 
-            // 3. Import Master Schema DDL across all 26 tables
+            // 3. Import Master Schema DDL across all 29 tables
             $sql = "
             SET FOREIGN_KEY_CHECKS = 0;
 
+            DROP TABLE IF EXISTS user_notifications;
+            DROP TABLE IF EXISTS user_alert_preferences;
+            DROP TABLE IF EXISTS password_reset_tokens;
+            DROP TABLE IF EXISTS email_queue;
+            DROP TABLE IF EXISTS audit_logs;
+            DROP TABLE IF EXISTS announcements;
             DROP TABLE IF EXISTS employee_certifications;
             DROP TABLE IF EXISTS certifications;
             DROP TABLE IF EXISTS citations;
@@ -237,6 +243,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
                 INDEX idx_users_username (username),
                 INDEX idx_users_email (email)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+            CREATE TABLE password_reset_tokens (
+                token_id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                user_id INT UNSIGNED NOT NULL,
+                token_hash CHAR(64) NOT NULL,
+                expires_at DATETIME NOT NULL,
+                used_at DATETIME NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE KEY uq_password_reset_token_hash (token_hash),
+                KEY idx_password_reset_user (user_id),
+                KEY idx_password_reset_expires (expires_at),
+                CONSTRAINT fk_password_reset_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
             CREATE TABLE roles (
@@ -570,6 +589,90 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 KEY fk_ecert_cert (certification_id),
                 CONSTRAINT fk_ecert_employee FOREIGN KEY (employee_id) REFERENCES employees(employee_id) ON DELETE CASCADE,
                 CONSTRAINT fk_ecert_cert FOREIGN KEY (certification_id) REFERENCES certifications(certification_id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+            -- MODULE 8: AUDIT LOGS, ALERTS, NOTIFICATIONS, EMAIL QUEUE & ANNOUNCEMENTS
+            CREATE TABLE announcements (
+                announcement_id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                title VARCHAR(180) NOT NULL,
+                body TEXT NOT NULL,
+                severity ENUM('info', 'warning', 'urgent') NOT NULL DEFAULT 'info',
+                is_pinned TINYINT(1) NOT NULL DEFAULT 0,
+                is_active TINYINT(1) NOT NULL DEFAULT 1,
+                starts_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                expires_at DATETIME NULL DEFAULT NULL,
+                created_by INT UNSIGNED NULL DEFAULT NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_active_window (is_active, is_pinned, starts_at, expires_at, announcement_id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+            CREATE TABLE audit_logs (
+                audit_id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                user_id INT UNSIGNED NULL DEFAULT NULL,
+                actor_employee_id INT UNSIGNED NULL DEFAULT NULL,
+                actor_username VARCHAR(100) NULL DEFAULT NULL,
+                action_type VARCHAR(60) NOT NULL,
+                entity_type VARCHAR(60) NOT NULL,
+                entity_id VARCHAR(64) NULL DEFAULT NULL,
+                description VARCHAR(255) NOT NULL,
+                old_values LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL DEFAULT NULL CHECK (old_values IS NULL OR JSON_VALID(old_values)),
+                new_values LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL DEFAULT NULL CHECK (new_values IS NULL OR JSON_VALID(new_values)),
+                ip_address VARCHAR(45) NULL DEFAULT NULL,
+                user_agent VARCHAR(255) NULL DEFAULT NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                KEY idx_audit_created (created_at),
+                KEY idx_audit_user (user_id, created_at),
+                KEY idx_audit_entity (entity_type, entity_id),
+                KEY idx_audit_action (action_type),
+                KEY fk_audit_actor_emp (actor_employee_id),
+                CONSTRAINT fk_audit_actor_emp FOREIGN KEY (actor_employee_id) REFERENCES employees(employee_id) ON DELETE SET NULL,
+                CONSTRAINT fk_audit_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE SET NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+            CREATE TABLE email_queue (
+                queue_id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                recipient_email VARCHAR(150) NOT NULL,
+                recipient_name VARCHAR(150) NULL DEFAULT NULL,
+                subject VARCHAR(255) NOT NULL,
+                body_text LONGTEXT NOT NULL,
+                status ENUM('pending', 'processing', 'sent', 'failed') NOT NULL DEFAULT 'pending',
+                attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+                max_attempts TINYINT UNSIGNED NOT NULL DEFAULT 3,
+                last_error VARCHAR(500) NULL DEFAULT NULL,
+                scheduled_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                sent_at DATETIME NULL DEFAULT NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                KEY idx_queue_status_sched (status, scheduled_at),
+                KEY idx_queue_created (created_at)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+            CREATE TABLE user_alert_preferences (
+                pref_id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                user_id INT UNSIGNED NOT NULL,
+                event_key VARCHAR(64) NOT NULL,
+                email_enabled TINYINT(1) NOT NULL DEFAULT 1,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (pref_id),
+                UNIQUE KEY uq_user_alert_event (user_id, event_key),
+                KEY idx_user_alert_user (user_id),
+                CONSTRAINT fk_user_alert_pref_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+            CREATE TABLE user_notifications (
+                notification_id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                user_id INT UNSIGNED NOT NULL,
+                event_key VARCHAR(60) NOT NULL,
+                title VARCHAR(150) NOT NULL,
+                message VARCHAR(255) NOT NULL,
+                entity_type VARCHAR(60) NULL DEFAULT NULL,
+                entity_id VARCHAR(64) NULL DEFAULT NULL,
+                is_read TINYINT(1) NOT NULL DEFAULT 0,
+                read_at DATETIME NULL DEFAULT NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                KEY idx_user_unread (user_id, is_read, created_at),
+                KEY idx_user_created (user_id, created_at),
+                CONSTRAINT fk_notif_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
             SET FOREIGN_KEY_CHECKS = 1;

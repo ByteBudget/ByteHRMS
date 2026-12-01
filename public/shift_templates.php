@@ -25,8 +25,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     try {
         if ($action === 'delete' && $templateId) {
+            $beforeStmt = $pdo->prepare('SELECT * FROM shift_templates WHERE shift_template_id = :id LIMIT 1');
+            $beforeStmt->execute(['id' => $templateId]);
+            $beforeRow = $beforeStmt->fetch(PDO::FETCH_ASSOC);
+
             $delStmt = $pdo->prepare('DELETE FROM shift_templates WHERE shift_template_id = :id');
             $delStmt->execute(['id' => $templateId]);
+
+            if ($delStmt->rowCount() > 0) {
+                logAudit(
+                    $pdo,
+                    'shift_template.deleted',
+                    'shift_template',
+                    $templateId,
+                    'Deleted shift template: ' . ($beforeRow['template_name'] ?? ('#' . $templateId)),
+                    $beforeRow ?: ['shift_template_id' => $templateId],
+                    null
+                );
+            }
+
             $success = 'Shift template deleted successfully.';
         } else {
             $tName       = trim($_POST['template_name'] ?? '');
@@ -40,6 +57,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (empty($tName) || empty($start) || empty($end)) {
                 $error = 'Template name, start time, and end time are required.';
             } elseif ($action === 'update' && $templateId) {
+                $beforeStmt = $pdo->prepare('SELECT * FROM shift_templates WHERE shift_template_id = :id LIMIT 1');
+                $beforeStmt->execute(['id' => $templateId]);
+                $beforeRow = $beforeStmt->fetch(PDO::FETCH_ASSOC);
+
                 $stmt = $pdo->prepare('
                     UPDATE shift_templates 
                     SET template_name = :name,
@@ -55,6 +76,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'break_mins' => $unpaidBreak,
                     'id'         => $templateId
                 ]);
+
+                $afterRow = [
+                    'shift_template_id'    => $templateId,
+                    'template_name'        => $tName,
+                    'default_start_time'   => $start,
+                    'default_end_time'     => $end,
+                    'unpaid_break_minutes' => $unpaidBreak,
+                ];
+
+                logAudit(
+                    $pdo,
+                    'shift_template.updated',
+                    'shift_template',
+                    $templateId,
+                    'Updated shift template: ' . $tName,
+                    $beforeRow ?: null,
+                    $afterRow
+                );
+
                 $success = 'Shift template updated successfully.';
             } else {
                 $stmt = $pdo->prepare('
@@ -67,6 +107,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'end'        => $end,
                     'break_mins' => $unpaidBreak
                 ]);
+                $newId = (int)$pdo->lastInsertId();
+
+                logAudit(
+                    $pdo,
+                    'shift_template.created',
+                    'shift_template',
+                    $newId,
+                    'Created shift template: ' . $tName,
+                    null,
+                    [
+                        'shift_template_id'    => $newId,
+                        'template_name'        => $tName,
+                        'default_start_time'   => $start,
+                        'default_end_time'     => $end,
+                        'unpaid_break_minutes' => $unpaidBreak,
+                    ]
+                );
+
                 $success = 'Shift template added successfully.';
             }
         }

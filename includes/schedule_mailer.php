@@ -186,3 +186,63 @@ function sendWeeklyScheduleEmails(PDO $pdo, string $mondayDate, string $sundayDa
 
     return $result;
 }
+
+/**
+ * Sends a plain-text system or test email using the configured SMTP settings.
+ */
+function sendSystemEmail(string $toEmail, string $subject, string $bodyText): bool {
+    $mailConfig = require __DIR__ . '/../config/mail.php';
+
+    $host = trim((string)($mailConfig['smtp_host'] ?? ''));
+    $port = (int)($mailConfig['smtp_port'] ?? 587);
+    $enc  = strtolower(trim((string)($mailConfig['smtp_secure'] ?? 'tls')));
+    $user = (string)($mailConfig['smtp_user'] ?? '');
+    $pass = (string)($mailConfig['smtp_pass'] ?? '');
+    $from = trim((string)($mailConfig['from_email'] ?? ''));
+    $name = trim((string)($mailConfig['from_name'] ?? 'ByteHRMS'));
+
+    if ($host === '' || $from === '') {
+        error_log('sendSystemEmail failed: missing SMTP host or from email.');
+        return false;
+    }
+
+    try {
+        $mail = new PHPMailer(true);
+        $mail->CharSet  = 'UTF-8';
+        $mail->Encoding = 'base64';
+        $mail->isSMTP();
+        $mail->Host     = $host;
+        $mail->Port     = $port > 0 ? $port : 587;
+
+        if ($user !== '') {
+            $mail->SMTPAuth = true;
+            $mail->Username = $user;
+            $mail->Password = $pass;
+        } else {
+            $mail->SMTPAuth = false;
+        }
+
+        if ($enc === 'ssl') {
+            $mail->SMTPSecure = PHPMailer::ENCRYPTION_SMTPS;
+        } elseif ($enc === 'tls') {
+            $mail->SMTPSecure = PHPMailer::ENCRYPTION_STARTTLS;
+        } else {
+            $mail->SMTPSecure = '';
+            $mail->SMTPAutoTLS = false;
+        }
+
+        $mail->setFrom($from, $name !== '' ? $name : 'ByteHRMS');
+        $mail->addAddress($toEmail);
+        $mail->isHTML(false);
+        $mail->Subject = $subject;
+        $mail->Body    = $bodyText;
+
+        return $mail->send();
+    } catch (MailException $e) {
+        error_log('sendSystemEmail PHPMailer error: ' . $mail->ErrorInfo);
+        return false;
+    } catch (\Throwable $e) {
+        error_log('sendSystemEmail unexpected error: ' . $e->getMessage());
+        return false;
+    }
+}

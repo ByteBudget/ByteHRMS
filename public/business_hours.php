@@ -38,7 +38,8 @@ $success = '';
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verifyCsrf();
 
-    $updatedHours = [];
+    $previousHours = $businessHours;
+    $updatedHours  = [];
 
     foreach ($days as $day) {
         $isOpen        = isset($_POST["is_open_{$day}"]);
@@ -62,6 +63,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (@file_put_contents($configFile, $exportCode) !== false) {
         $businessHours = $updatedHours;
+        logAudit(
+            $pdo,
+            'settings.business_hours_updated',
+            'settings',
+            null,
+            'Updated operating business hours and lunch break schedule',
+            $previousHours,
+            $updatedHours
+        );
         $success = 'Business hours and lunch break settings updated successfully.';
     } else {
         $error = 'Failed to write to `config/business_hours.php`. Please check server permissions.';

@@ -1,6 +1,7 @@
 <?php
 // public/edit_employee.php - Master Employee Profile, RBAC Roles, Benefits & Salary Management
 require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../includes/email_queue.php';
 
 requireLogin();
 
@@ -52,7 +53,94 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     $action = $_POST['action'] ?? 'update_profile';
 
-    if ($action === 'update_profile') {
+    if ($action === 'reset_password_email') {
+        $targetStmt = $pdo->prepare('
+            SELECT e.employee_id, e.user_id, e.first_name, e.last_name, e.work_email,
+                   u.username, u.email AS user_email, u.is_ldap_user
+            FROM employees e
+            LEFT JOIN users u ON e.user_id = u.user_id
+            WHERE e.employee_id = :id
+            LIMIT 1
+        ');
+        $targetStmt->execute(['id' => $employeeId]);
+        $targetEmp = $targetStmt->fetch(PDO::FETCH_ASSOC);
+
+        if (!hasRole('admin') && !hasRole('hr_specialist')) {
+            $error = 'You do not have permission to send password reset emails.';
+        } elseif (!$targetEmp || empty($targetEmp['user_id'])) {
+            $error = 'This employee does not have a linked portal user account.';
+        } elseif (!empty($targetEmp['is_ldap_user'])) {
+            $error = 'Password resets are disabled for directory / LDAP accounts. Please manage passwords in your directory service.';
+        } else {
+            $recipientEmail = trim((string)($targetEmp['work_email'] ?? ''));
+            if ($recipientEmail === '') {
+                $recipientEmail = trim((string)($targetEmp['user_email'] ?? ''));
+            }
+
+            if ($recipientEmail === '' || !filter_var($recipientEmail, FILTER_VALIDATE_EMAIL)) {
+                $error = 'No valid email address is available for this employee.';
+            } else {
+                try {
+                    $tempPassword = bin2hex(random_bytes(6)) . '!';
+                    $newHash = password_hash($tempPassword, PASSWORD_BCRYPT);
+
+                    $resetStmt = $pdo->prepare('
+                        UPDATE users
+                        SET password_hash = :hash, failed_login_attempts = 0, locked_until = NULL
+                        WHERE user_id = :uid AND is_ldap_user = 0
+                    ');
+                    $resetStmt->execute([
+                        'hash' => $newHash,
+                        'uid'  => (int)$targetEmp['user_id'],
+                    ]);
+
+                    if ($resetStmt->rowCount() === 0) {
+                        $error = 'Unable to reset password for this account.';
+                    } else {
+                        $fullName = trim((string)($targetEmp['first_name'] ?? '') . ' ' . (string)($targetEmp['last_name'] ?? ''));
+                        $username = (string)($targetEmp['username'] ?? '');
+                        $subject  = 'Your Account Password Reset';
+                        $bodyText = "Hi " . ($fullName !== '' ? $fullName : 'there') . ",\n\n"
+                                  . "Your portal password has been reset.\n\n"
+                                  . ($username !== '' ? "Username: {$username}\n" : '')
+                                  . "Temporary Password: {$tempPassword}\n\n"
+                                  . "Please sign in and update your password in Settings.\n";
+
+                        $queueId = enqueueEmail(
+                            $pdo,
+                            $recipientEmail,
+                            $subject,
+                            $bodyText,
+                            $fullName !== '' ? $fullName : null
+                        );
+
+                        if ($queueId !== false) {
+                            logAudit(
+                                $pdo,
+                                'user.password_reset_queued',
+                                'employee',
+                                $employeeId,
+                                'Queued password reset email to employee #' . $employeeId,
+                                null,
+                                [
+                                    'user_id'        => (int)$targetEmp['user_id'],
+                                    'queue_id'       => $queueId,
+                                    'email_queued'   => true,
+                                    'password_reset' => true,
+                                ]
+                            );
+                            $success = 'Password reset and queued for email delivery to ' . htmlspecialchars($recipientEmail) . '.';
+                        } else {
+                            $error = 'Password was reset, but queuing the email failed. Please check the email queue.';
+                        }
+                    }
+                } catch (Throwable $e) {
+                    error_log('Password reset email error: ' . $e->getMessage());
+                    $error = 'Failed to reset password and queue email.';
+                }
+            }
+        }
+    } elseif ($action === 'update_profile') {
         // 1. Personal & Employment Data
         $firstName        = trim($_POST['first_name'] ?? '');
         $lastName         = trim($_POST['last_name'] ?? '');
@@ -85,6 +173,55 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $error = 'Please provide a valid work email address.';
         } else {
             try {
+                // Capture pre-update snapshot for audit log
+                $beforeStmt = $pdo->prepare('
+                    SELECT e.user_id, e.first_name, e.last_name, e.work_email, e.phone_number,
+                           e.department_id, e.position_id, e.manager_id, e.location_id,
+                           e.employment_status, e.employment_type, e.hire_date, e.termination_date,
+                           u.username, u.is_active AS user_active, u.is_ldap_user
+                    FROM employees e
+                    LEFT JOIN users u ON e.user_id = u.user_id
+                    WHERE e.employee_id = :id
+                    LIMIT 1
+                ');
+                $beforeStmt->execute(['id' => $employeeId]);
+                $beforeRow = $beforeStmt->fetch(PDO::FETCH_ASSOC) ?: [];
+
+                if (!empty($beforeRow['is_ldap_user']) && $newPassword !== '') {
+                    throw new RuntimeException('Cannot set a local password for an LDAP / directory user.');
+                }
+
+                $beforeRoles = [];
+                if (!empty($beforeRow['user_id'])) {
+                    $bRoleStmt = $pdo->prepare('
+                        SELECT r.role_name
+                        FROM roles r
+                        JOIN user_account_roles uar ON r.role_id = uar.role_id
+                        WHERE uar.user_id = :uid
+                        ORDER BY r.role_name ASC
+                    ');
+                    $bRoleStmt->execute(['uid' => $beforeRow['user_id']]);
+                    $beforeRoles = $bRoleStmt->fetchAll(PDO::FETCH_COLUMN);
+                }
+
+                $oldAuditState = [
+                    'first_name'        => $beforeRow['first_name'] ?? null,
+                    'last_name'         => $beforeRow['last_name'] ?? null,
+                    'work_email'        => $beforeRow['work_email'] ?? null,
+                    'has_phone'         => !empty($beforeRow['phone_number']),
+                    'department_id'     => $beforeRow['department_id'] !== null ? (int)$beforeRow['department_id'] : null,
+                    'position_id'       => $beforeRow['position_id'] !== null ? (int)$beforeRow['position_id'] : null,
+                    'manager_id'        => $beforeRow['manager_id'] !== null ? (int)$beforeRow['manager_id'] : null,
+                    'location_id'       => $beforeRow['location_id'] !== null ? (int)$beforeRow['location_id'] : null,
+                    'employment_status' => $beforeRow['employment_status'] ?? null,
+                    'employment_type'   => $beforeRow['employment_type'] ?? null,
+                    'hire_date'         => $beforeRow['hire_date'] ?? null,
+                    'termination_date'  => $beforeRow['termination_date'] ?? null,
+                    'username'          => $beforeRow['username'] ?? null,
+                    'user_active'       => isset($beforeRow['user_active']) ? (bool)$beforeRow['user_active'] : null,
+                    'roles'             => $beforeRoles,
+                ];
+
                 $pdo->beginTransaction();
 
                 // Encrypt sensitive phone PII before saving
@@ -126,9 +263,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $upUserStmt->execute(['u' => $username, 'act' => $isActiveAcc ? 1 : 0, 'uid' => $linkedUserId]);
                     }
 
-                    if (!empty($newPassword)) {
+                    if (!empty($newPassword) && empty($beforeRow['is_ldap_user'])) {
                         $newHash = password_hash($newPassword, PASSWORD_BCRYPT);
-                        $passStmt = $pdo->prepare('UPDATE users SET password_hash = :hash WHERE user_id = :uid');
+                        $passStmt = $pdo->prepare('UPDATE users SET password_hash = :hash WHERE user_id = :uid AND is_ldap_user = 0');
                         $passStmt->execute(['hash' => $newHash, 'uid' => $linkedUserId]);
                     }
 
@@ -145,6 +282,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
 
                 // Add Benefit Plan Enrollment
+                $newEnrollmentId = null;
                 if ($selectedPlanId) {
                     $addBenStmt = $pdo->prepare('
                         INSERT INTO benefit_enrollments (employee_id, plan_id, coverage_tier, employee_contribution, employer_contribution, start_date)
@@ -157,9 +295,72 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         'emp_cost'  => $employeeContribution,
                         'empr_cost' => $employerContribution
                     ]);
+                    $newEnrollmentId = $pdo->lastInsertId();
                 }
 
                 $pdo->commit();
+
+                // Resolve updated role names for audit state
+                $afterRoles = [];
+                if ($linkedUserId) {
+                    $aRoleStmt = $pdo->prepare('
+                        SELECT r.role_name
+                        FROM roles r
+                        JOIN user_account_roles uar ON r.role_id = uar.role_id
+                        WHERE uar.user_id = :uid
+                        ORDER BY r.role_name ASC
+                    ');
+                    $aRoleStmt->execute(['uid' => $linkedUserId]);
+                    $afterRoles = $aRoleStmt->fetchAll(PDO::FETCH_COLUMN);
+                }
+
+                $newAuditState = [
+                    'first_name'        => $firstName,
+                    'last_name'         => $lastName,
+                    'work_email'        => $workEmail,
+                    'has_phone'         => $phoneNumber !== '',
+                    'department_id'     => $departmentId,
+                    'position_id'       => $positionId,
+                    'manager_id'        => $managerId,
+                    'location_id'       => $locationId,
+                    'employment_status' => $employmentStatus,
+                    'employment_type'   => $employmentType,
+                    'hire_date'         => $hireDate,
+                    'termination_date'  => $terminationDate,
+                    'username'          => $linkedUserId ? ($username !== '' ? $username : ($beforeRow['username'] ?? null)) : null,
+                    'user_active'       => $linkedUserId ? $isActiveAcc : null,
+                    'password_reset'    => $linkedUserId && empty($beforeRow['is_ldap_user']) && $newPassword !== '',
+                    'roles'             => $afterRoles,
+                ];
+
+                logAudit(
+                    $pdo,
+                    'employee.updated',
+                    'employee',
+                    $employeeId,
+                    'Updated profile for ' . $firstName . ' ' . $lastName . ' (#' . $employeeId . ')',
+                    $oldAuditState,
+                    $newAuditState
+                );
+
+                if ($selectedPlanId) {
+                    logAudit(
+                        $pdo,
+                        'benefits.enrolled',
+                        'benefit_enrollment',
+                        $newEnrollmentId ?: null,
+                        'Enrolled employee #' . $employeeId . ' (' . $firstName . ' ' . $lastName . ') in benefit plan #' . $selectedPlanId,
+                        null,
+                        [
+                            'employee_id'           => $employeeId,
+                            'plan_id'               => $selectedPlanId,
+                            'coverage_tier'         => $coverageTier,
+                            'employee_contribution' => $employeeContribution,
+                            'employer_contribution' => $employerContribution,
+                        ]
+                    );
+                }
+
                 $success = 'Employee record and user profile updated successfully!';
             } catch (Exception $e) {
                 if ($pdo->inTransaction()) { $pdo->rollBack(); }
@@ -182,6 +383,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $error = 'Please enter a valid pay rate, pay model, and effective date.';
         } else {
             try {
+                // Capture prior active compensation for audit diff
+                $prevCompStmt = $pdo->prepare('
+                    SELECT ch.pay_type_id, pt.type_name, ch.pay_rate, ch.pay_frequency, ch.commission_percentage, ch.effective_date
+                    FROM compensation_history ch
+                    JOIN pay_types pt ON ch.pay_type_id = pt.pay_type_id
+                    WHERE ch.employee_id = :emp_id AND (ch.end_date IS NULL OR ch.end_date >= :effective_date)
+                    ORDER BY ch.effective_date DESC
+                    LIMIT 1
+                ');
+                $prevCompStmt->execute(['emp_id' => $employeeId, 'effective_date' => $effectiveDate]);
+                $prevComp = $prevCompStmt->fetch(PDO::FETCH_ASSOC) ?: null;
+
                 $pdo->beginTransaction();
 
                 // Expire active rate
@@ -207,8 +420,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'comm'     => $commissionPct,
                     'eff_date' => $effectiveDate
                 ]);
+                $newCompId = $pdo->lastInsertId();
 
                 $pdo->commit();
+
+                logAudit(
+                    $pdo,
+                    'compensation.updated',
+                    'employee',
+                    $employeeId,
+                    'Updated compensation for employee #' . $employeeId . ' effective ' . $effectiveDate,
+                    $prevComp ? [
+                        'pay_type_id'           => (int)$prevComp['pay_type_id'],
+                        'pay_type'              => $prevComp['type_name'],
+                        'pay_rate'              => (float)$prevComp['pay_rate'],
+                        'pay_frequency'         => $prevComp['pay_frequency'],
+                        'commission_percentage' => (float)$prevComp['commission_percentage'],
+                        'effective_date'        => $prevComp['effective_date'],
+                    ] : null,
+                    [
+                        'comp_id'               => $newCompId ? (int)$newCompId : null,
+                        'pay_type_id'           => $payTypeId,
+                        'pay_rate'              => $payRate,
+                        'pay_frequency'         => $payFrequency,
+                        'commission_percentage' => $commissionPct,
+                        'effective_date'        => $effectiveDate,
+                    ]
+                );
+
                 $success = 'Employee salary and compensation updated successfully!';
             } catch (Exception $e) {
                 if ($pdo->inTransaction()) { $pdo->rollBack(); }
@@ -250,8 +489,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'alternate_phone' => $altPhone !== '' ? encryptField($altPhone) : null,
                     'is_primary'      => $isPrimary,
                 ]);
+                $newContactId = $pdo->lastInsertId();
 
                 $pdo->commit();
+
+                logAudit(
+                    $pdo,
+                    'emergency_contact.added',
+                    'employee',
+                    $employeeId,
+                    'Added emergency contact "' . $contactName . '" (' . $relationship . ') for employee #' . $employeeId,
+                    null,
+                    [
+                        'contact_id'   => $newContactId ? (int)$newContactId : null,
+                        'contact_name' => $contactName,
+                        'relationship' => $relationship,
+                        'is_primary'   => (bool)$isPrimary,
+                    ]
+                );
+
                 $success = 'Emergency contact added successfully!';
             } catch (Throwable $e) {
                 if ($pdo->inTransaction()) { $pdo->rollBack(); }
@@ -265,6 +521,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $error = 'Invalid emergency contact selected.';
         } else {
             try {
+                $targetStmt = $pdo->prepare(
+                    'SELECT contact_name, relationship, is_primary FROM emergency_contacts WHERE contact_id = :contact_id AND employee_id = :employee_id LIMIT 1'
+                );
+                $targetStmt->execute(['contact_id' => $contactId, 'employee_id' => $employeeId]);
+                $targetContact = $targetStmt->fetch(PDO::FETCH_ASSOC);
+
                 $pdo->beginTransaction();
 
                 $clearStmt = $pdo->prepare(
@@ -281,6 +543,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ]);
 
                 $pdo->commit();
+
+                if ($targetContact) {
+                    logAudit(
+                        $pdo,
+                        'emergency_contact.primary_updated',
+                        'employee',
+                        $employeeId,
+                        'Set "' . $targetContact['contact_name'] . '" as primary emergency contact for employee #' . $employeeId,
+                        ['contact_id' => $contactId, 'is_primary' => (bool)$targetContact['is_primary']],
+                        ['contact_id' => $contactId, 'is_primary' => true]
+                    );
+                }
+
                 $success = 'Primary emergency contact updated!';
             } catch (Throwable $e) {
                 if ($pdo->inTransaction()) { $pdo->rollBack(); }
@@ -294,6 +569,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $error = 'Invalid emergency contact selected.';
         } else {
             try {
+                $targetStmt = $pdo->prepare(
+                    'SELECT contact_name, relationship, is_primary FROM emergency_contacts WHERE contact_id = :contact_id AND employee_id = :employee_id LIMIT 1'
+                );
+                $targetStmt->execute(['contact_id' => $contactId, 'employee_id' => $employeeId]);
+                $deletedContact = $targetStmt->fetch(PDO::FETCH_ASSOC);
+
                 $deleteStmt = $pdo->prepare(
                     'DELETE FROM emergency_contacts WHERE contact_id = :contact_id AND employee_id = :employee_id'
                 );
@@ -301,6 +582,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'contact_id'  => $contactId,
                     'employee_id' => $employeeId,
                 ]);
+
+                if ($deletedContact && $deleteStmt->rowCount() > 0) {
+                    logAudit(
+                        $pdo,
+                        'emergency_contact.deleted',
+                        'employee',
+                        $employeeId,
+                        'Removed emergency contact "' . $deletedContact['contact_name'] . '" from employee #' . $employeeId,
+                        [
+                            'contact_id'   => $contactId,
+                            'contact_name' => $deletedContact['contact_name'],
+                            'relationship' => $deletedContact['relationship'],
+                            'is_primary'   => (bool)$deletedContact['is_primary'],
+                        ],
+                        null
+                    );
+                }
+
                 $success = 'Emergency contact removed.';
             } catch (Throwable $e) {
                 $error = 'Failed to delete emergency contact: ' . $e->getMessage();
@@ -311,7 +610,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 // Fetch Current Employee & User Record
 $empStmt = $pdo->prepare('
-    SELECT e.*, u.username, u.is_active AS user_active, jp.job_title, jp.min_salary, jp.max_salary 
+    SELECT e.*, u.username, u.email AS user_email, u.is_active AS user_active, u.is_ldap_user,
+           jp.job_title, jp.min_salary, jp.max_salary 
     FROM employees e
     LEFT JOIN users u ON e.user_id = u.user_id
     LEFT JOIN job_positions jp ON e.position_id = jp.position_id
@@ -324,6 +624,11 @@ if (!$emp) {
     header('Location: employees.php');
     exit;
 }
+
+$isLdapAccount = !empty($emp['is_ldap_user']);
+$effectiveEmployeeEmail = trim((string)($emp['work_email'] ?? '')) !== ''
+    ? trim((string)$emp['work_email'])
+    : trim((string)($emp['user_email'] ?? ''));
 
 // Fetch Emergency Contacts & Decrypt Phone Numbers
 $ecStmt = $pdo->prepare('
@@ -521,7 +826,7 @@ require_once __DIR__ . '/../includes/header.php';
                 </div>
 
                 <!-- STYLED TOGGLE CARDS: USER ACCOUNT & SECURITY ROLES -->
-                <h3 style="color: #2b6cb0; border-bottom: 2px solid #edf2f7; padding-bottom: 0.5rem; margin-bottom: 1.25rem;">User Account & Access Credentials</h3>
+                <h3 style="color: #2b6cb0; border-bottom: 2px solid #edf2f7; padding-bottom: 0.5rem; margin-bottom: 1.25rem;">User Account &amp; Access Credentials</h3>
                 
                 <?php if ($emp['user_id']): ?>
                     <div class="form-row" style="display: flex; gap: 1rem; margin-bottom: 1.25rem; flex-wrap: wrap;">
@@ -530,8 +835,15 @@ require_once __DIR__ . '/../includes/header.php';
                             <input type="text" id="username" name="username" value="<?= htmlspecialchars($emp['username'] ?? '') ?>" style="width: 100%; padding: 0.55rem; border: 1px solid #cbd5e0; border-radius: 4px;">
                         </div>
                         <div class="form-group" style="flex: 1; min-width: 200px;">
-                            <label for="new_password" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">Reset Password (Leave blank to keep)</label>
-                            <input type="password" id="new_password" name="new_password" placeholder="••••••••" style="width: 100%; padding: 0.55rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+                            <?php if ($isLdapAccount): ?>
+                                <label style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">Password Management</label>
+                                <div style="padding: 0.55rem; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px; font-size: 0.84rem; color: #718096;">
+                                    Managed by directory service (local password reset disabled).
+                                </div>
+                            <?php else: ?>
+                                <label for="new_password" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">Set New Password (Leave blank to keep)</label>
+                                <input type="password" id="new_password" name="new_password" placeholder="••••••••" style="width: 100%; padding: 0.55rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+                            <?php endif; ?>
                         </div>
                     </div>
 
@@ -654,8 +966,34 @@ require_once __DIR__ . '/../includes/header.php';
             </form>
         </div>
 
-        <!-- RIGHT COLUMN: EMERGENCY CONTACTS & SALARY MANAGEMENT -->
+        <!-- RIGHT COLUMN: PASSWORD RESET, EMERGENCY CONTACTS & SALARY MANAGEMENT -->
         <div>
+            <?php if (!empty($emp['user_id']) && (hasRole('admin') || hasRole('hr_specialist'))): ?>
+                <div class="card" style="margin-bottom: 1.5rem;" id="password-reset-section">
+                    <h3 style="margin-top: 0; color: #2b6cb0; border-bottom: 2px solid #edf2f7; padding-bottom: 0.5rem;">Email Password Reset</h3>
+
+                    <?php if ($isLdapAccount): ?>
+                        <p style="color: #718096; font-size: 0.88rem; margin-top: 0.85rem; margin-bottom: 0;">
+                            <strong>Directory Account:</strong> Password resets via email are disabled for LDAP users.
+                        </p>
+                    <?php elseif ($effectiveEmployeeEmail === ''): ?>
+                        <p style="color: #718096; font-size: 0.88rem; margin-top: 0.85rem; margin-bottom: 0;">
+                            Add a work email or account email address before sending a password reset email.
+                        </p>
+                    <?php else: ?>
+                        <p style="color: #718096; font-size: 0.88rem; margin-top: 0.85rem; margin-bottom: 0.9rem;">
+                            Generate a new temporary password and queue an email to <strong><?= htmlspecialchars($effectiveEmployeeEmail) ?></strong> so this employee can sign in.
+                        </p>
+                        <form method="POST" action="edit_employee.php?id=<?= $employeeId ?>#password-reset-section" onsubmit="return confirm('Reset this employee\'s password and queue a temporary password email?');" style="margin: 0;">
+                            <?= csrfField() ?>
+                            <input type="hidden" name="action" value="reset_password_email">
+                            <input type="hidden" name="employee_id" value="<?= $employeeId ?>">
+                            <button type="submit" class="btn-reset" style="width: 100%; cursor: pointer;">Send Password Reset Email</button>
+                        </form>
+                    <?php endif; ?>
+                </div>
+            <?php endif; ?>
+
             <!-- Emergency Contacts Card -->
             <div class="card" style="margin-bottom: 1.5rem;" id="emergency-contacts-section">
                 <h3 style="margin-top: 0; color: #2b6cb0; border-bottom: 2px solid #edf2f7; padding-bottom: 0.5rem;">Emergency Contacts</h3>

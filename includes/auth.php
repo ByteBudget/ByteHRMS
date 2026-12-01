@@ -1,5 +1,5 @@
 <?php
-// includes/auth.php - Session Guard, Permission Helpers, CSRF & Field Encryption
+// includes/auth.php - Session Guard, Permission Helpers, CSRF, Encryption & Audit Logging
 if (session_status() === PHP_SESSION_NONE) {
     $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
                || (($_SERVER['SERVER_PORT'] ?? 80) == 443);
@@ -79,6 +79,7 @@ function csrfField(): string
 
 /**
  * Verifies the submitted CSRF token using constant-time comparison.
+ * Terminates with HTTP 403 if missing or invalid.
  */
 function verifyCsrf(): void
 {
@@ -148,13 +149,98 @@ function decryptField(?string $stored): ?string
 }
 
 /**
+ * Appends an immutable activity entry to audit_logs.
+ * Never throws exceptions that would interrupt a primary request.
+ */
+function logAudit(
+    PDO $pdo,
+    string $actionType,
+    string $entityType,
+    $entityId = null,
+    string $description = '',
+    ?array $oldValues = null,
+    ?array $newValues = null
+): void {
+    try {
+        $sensitiveKeys = [
+            'password', 'password_hash', 'pin_code', 'csrf_token',
+            'app_key', 'smtp_pass', 'bind_password', 'phone_number'
+        ];
+
+        $sanitize = function (?array $data) use ($sensitiveKeys, &$sanitize): ?array {
+            if ($data === null) {
+                return null;
+            }
+            $clean = [];
+            foreach ($data as $key => $val) {
+                if (in_array(strtolower((string) $key), $sensitiveKeys, true)) {
+                    $clean[$key] = '[REDACTED]';
+                } elseif (is_array($val)) {
+                    $clean[$key] = $sanitize($val);
+                } else {
+                    $clean[$key] = $val;
+                }
+            }
+            return $clean;
+        };
+
+        $userId          = isset($_SESSION['user_id']) ? (int) $_SESSION['user_id'] : null;
+        $actorEmployeeId = isset($_SESSION['employee_id']) ? (int) $_SESSION['employee_id'] : null;
+        $actorUsername   = isset($_SESSION['username']) ? (string) $_SESSION['username'] : null;
+
+        $ipRaw     = $_SERVER['HTTP_X_FORWARDED_FOR'] ?? $_SERVER['REMOTE_ADDR'] ?? '';
+        $ipFirst   = trim(explode(',', (string) $ipRaw)[0]);
+        $ipAddress = filter_var($ipFirst, FILTER_VALIDATE_IP) ? substr($ipFirst, 0, 45) : null;
+
+        $userAgent = isset($_SERVER['HTTP_USER_AGENT'])
+            ? substr((string) $_SERVER['HTTP_USER_AGENT'], 0, 255)
+            : null;
+
+        $oldJson = $oldValues !== null
+            ? json_encode($sanitize($oldValues), JSON_UNESCAPED_UNICODE | JSON_PARTIAL_OUTPUT_ON_ERROR)
+            : null;
+        $newJson = $newValues !== null
+            ? json_encode($sanitize($newValues), JSON_UNESCAPED_UNICODE | JSON_PARTIAL_OUTPUT_ON_ERROR)
+            : null;
+
+        $stmt = $pdo->prepare(
+            'INSERT INTO audit_logs (
+                user_id, actor_employee_id, actor_username,
+                action_type, entity_type, entity_id, description,
+                old_values, new_values, ip_address, user_agent
+            ) VALUES (
+                :user_id, :actor_employee_id, :actor_username,
+                :action_type, :entity_type, :entity_id, :description,
+                :old_values, :new_values, :ip_address, :user_agent
+            )'
+        );
+
+        $stmt->execute([
+            ':user_id'           => $userId,
+            ':actor_employee_id' => $actorEmployeeId,
+            ':actor_username'    => $actorUsername,
+            ':action_type'       => substr($actionType, 0, 60),
+            ':entity_type'       => substr($entityType, 0, 60),
+            ':entity_id'         => $entityId !== null ? substr((string) $entityId, 0, 64) : null,
+            ':description'       => substr($description !== '' ? $description : ($actionType . ' ' . $entityType), 0, 255),
+            ':old_values'        => $oldJson,
+            ':new_values'        => $newJson,
+            ':ip_address'        => $ipAddress,
+            ':user_agent'        => $userAgent,
+        ]);
+    } catch (Throwable $e) {
+        error_log('logAudit error: ' . $e->getMessage());
+    }
+}
+
+/**
  * Authenticates user credentials directly against the configured LDAP server
  */
 function authenticateLdapUser($username, $password) {
     if (empty($password)) return false;
     
     $config = require __DIR__ . '/../config/ldap.php';
-    putenv('LDAPTLS_REQCERT=never');
+    putenv('LDAPTLS_REQCERT=never'); // Bypass self-signed TLS errors
     
     $ldapConn = @ldap_connect($config['host'], $config['port']);
     if (!$ldapConn) return false;
@@ -166,6 +252,7 @@ function authenticateLdapUser($username, $password) {
         @ldap_start_tls($ldapConn);
     }
 
+    // Bind using service account to locate user DN
     $serviceBind = @ldap_bind($ldapConn, $config['bind_dn'], $config['bind_pass']);
     if (!$serviceBind) return false;
 
@@ -177,6 +264,7 @@ function authenticateLdapUser($username, $password) {
         $entries = ldap_get_entries($ldapConn, $search);
         if (($entries['count'] ?? 0) > 0) {
             $userDn = $entries[0]['dn'];
+            // Re-bind as the specific user with supplied password
             $userBind = @ldap_bind($ldapConn, $userDn, $password);
             ldap_unbind($ldapConn);
             return (bool)$userBind;

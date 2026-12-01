@@ -16,6 +16,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (empty($username) || empty($password)) {
         $error = 'Please enter both username and password.';
+        logAudit(
+            $pdo,
+            'auth.login_failed',
+            'user',
+            null,
+            'Login attempt missing username or password',
+            null,
+            [
+                'attempted_identifier' => $username !== '' ? $username : null,
+                'reason'               => 'missing_credentials',
+            ]
+        );
     } else {
         // Query user record using distinct named parameters
         $stmt = $pdo->prepare('
@@ -34,6 +46,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         if ($user && $user['is_active']) {
             $isAuthenticated = false;
+            $authMethod = !empty($user['is_ldap_user']) ? 'ldap' : 'local';
 
             // 1. Authenticate LDAP Synced Account
             if (!empty($user['is_ldap_user'])) {
@@ -63,7 +76,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 // Regenerate session ID to prevent session fixation
                 session_regenerate_id(true);
 
-                // Set Session State
+                // Set Session State before logging so actor fields are captured accurately
                 $_SESSION['user_id']     = $user['user_id'];
                 $_SESSION['employee_id'] = $emp['employee_id'] ?? null;
                 $_SESSION['username']    = $user['username'];
@@ -71,13 +84,51 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $_SESSION['last_name']   = $emp['last_name'] ?? '';
                 $_SESSION['roles']       = $roles;
 
+                logAudit(
+                    $pdo,
+                    'auth.login_success',
+                    'user',
+                    $user['user_id'],
+                    'User "' . $user['username'] . '" signed in via ' . strtoupper($authMethod),
+                    null,
+                    [
+                        'auth_method' => $authMethod,
+                        'roles'       => $roles,
+                    ]
+                );
+
                 header('Location: dashboard.php');
                 exit;
             } else {
                 $error = 'Invalid credentials provided.';
+                logAudit(
+                    $pdo,
+                    'auth.login_failed',
+                    'user',
+                    $user['user_id'],
+                    'Failed ' . strtoupper($authMethod) . ' login for "' . $user['username'] . '"',
+                    null,
+                    [
+                        'attempted_identifier' => $username,
+                        'auth_method'          => $authMethod,
+                        'reason'               => 'invalid_password',
+                    ]
+                );
             }
         } else {
             $error = 'Invalid credentials or account disabled.';
+            logAudit(
+                $pdo,
+                'auth.login_failed',
+                'user',
+                $user['user_id'] ?? null,
+                $user ? ('Disabled account login attempt for "' . $user['username'] . '"') : ('Unknown user login attempt for "' . $username . '"'),
+                null,
+                [
+                    'attempted_identifier' => $username,
+                    'reason'               => $user ? 'account_disabled' : 'user_not_found',
+                ]
+            );
         }
     }
 }

@@ -157,6 +157,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'run_s
                             $syncLog[] = "Error processing {$username}: " . $ex->getMessage();
                         }
                     }
+
+                    logAudit(
+                        $pdo,
+                        'ldap.synced',
+                        'ldap',
+                        null,
+                        "Synchronized LDAP directory ({$importedCount} imported, {$updatedCount} updated, {$createdEmpCount} profiles created, {$skippedCount} skipped)",
+                        null,
+                        [
+                            'host'                     => $config['host'] ?? '',
+                            'base_dn'                  => $config['base_dn'] ?? '',
+                            'users_imported'           => $importedCount,
+                            'users_updated'            => $updatedCount,
+                            'employee_profiles_created'=> $createdEmpCount,
+                            'skipped_count'            => $skippedCount,
+                        ]
+                    );
                 } else {
                     $error = "LDAP Search Failed: " . ldap_error($ldapConn);
                 }

@@ -48,6 +48,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $shiftMatch->execute(['e' => $employeeId, 'd' => $dateStr]);
                 $shiftId = $shiftMatch->fetchColumn() ?: null;
 
+                $clockInFormatted  = date('Y-m-d H:i:s', $clockInTs);
+                $clockOutFormatted = date('Y-m-d H:i:s', $clockOutTs);
+
                 $stmt = $pdo->prepare('
                     INSERT INTO time_attendance_logs (employee_id, shift_id, clock_in, clock_out, break_duration_minutes, total_hours_worked, overtime_hours, log_status)
                     VALUES (:employee_id, :shift_id, :clock_in, :clock_out, :break_mins, :total_hours, :overtime, "clocked_out")
@@ -55,12 +58,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $stmt->execute([
                     'employee_id' => $employeeId,
                     'shift_id'    => $shiftId,
-                    'clock_in'    => date('Y-m-d H:i:s', $clockInTs),
-                    'clock_out'   => date('Y-m-d H:i:s', $clockOutTs),
+                    'clock_in'    => $clockInFormatted,
+                    'clock_out'   => $clockOutFormatted,
                     'break_mins'  => $breakMins,
                     'total_hours' => $totalHours,
                     'overtime'    => $overtimeHours
                 ]);
+                $newLogId = $pdo->lastInsertId();
+
+                logAudit(
+                    $pdo,
+                    'attendance.manual_created',
+                    'time_attendance_log',
+                    $newLogId,
+                    'Created manual time entry #' . $newLogId . ' for employee #' . $employeeId . ' (' . $totalHours . ' hrs)',
+                    null,
+                    [
+                        'log_id'                 => (int)$newLogId,
+                        'employee_id'            => $employeeId,
+                        'shift_id'               => $shiftId ? (int)$shiftId : null,
+                        'clock_in'               => $clockInFormatted,
+                        'clock_out'              => $clockOutFormatted,
+                        'break_duration_minutes' => $breakMins,
+                        'total_hours_worked'     => $totalHours,
+                        'overtime_hours'         => $overtimeHours,
+                    ]
+                );
 
                 $success = 'Manual time entry logged successfully!';
             } catch (Exception $e) {
@@ -71,8 +94,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $logId = filter_input(INPUT_POST, 'log_id', FILTER_VALIDATE_INT);
         if ($logId) {
             try {
+                $fetchStmt = $pdo->prepare('
+                    SELECT log_id, employee_id, shift_id, clock_in, clock_out, break_duration_minutes, total_hours_worked, overtime_hours, log_status
+                    FROM time_attendance_logs
+                    WHERE log_id = :id
+                    LIMIT 1
+                ');
+                $fetchStmt->execute(['id' => $logId]);
+                $deletedRow = $fetchStmt->fetch(PDO::FETCH_ASSOC);
+
                 $delStmt = $pdo->prepare('DELETE FROM time_attendance_logs WHERE log_id = :id');
                 $delStmt->execute(['id' => $logId]);
+
+                if ($deletedRow && $delStmt->rowCount() > 0) {
+                    logAudit(
+                        $pdo,
+                        'attendance.log_deleted',
+                        'time_attendance_log',
+                        $logId,
+                        'Deleted attendance log #' . $logId . ' for employee #' . $deletedRow['employee_id'],
+                        $deletedRow,
+                        null
+                    );
+                }
+
                 $success = 'Attendance record removed successfully.';
             } catch (Exception $e) {
                 $error = 'Failed to delete record: ' . $e->getMessage();
@@ -84,6 +129,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             try {
                 $clearStmt = $pdo->prepare('DELETE FROM time_attendance_logs WHERE employee_id = :id');
                 $clearStmt->execute(['id' => $employeeId]);
+                $purgedCount = $clearStmt->rowCount();
+
+                logAudit(
+                    $pdo,
+                    'attendance.employee_logs_purged',
+                    'employee',
+                    $employeeId,
+                    'Purged ' . $purgedCount . ' attendance log(s) for employee #' . $employeeId,
+                    ['deleted_log_count' => $purgedCount],
+                    null
+                );
+
                 $success = 'All attendance records for the selected employee have been cleared.';
             } catch (Exception $e) {
                 $error = 'Failed to clear employee hours: ' . $e->getMessage();

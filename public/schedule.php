@@ -30,23 +30,125 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $canManageSchedule) {
 
     if ($action === 'delete_shift' && $shiftId) {
         try {
+            $fetchShiftStmt = $pdo->prepare('
+                SELECT shift_id, employee_id, shift_template_id, shift_date, start_time, end_time, location
+                FROM shift_assignments
+                WHERE shift_id = :id
+                LIMIT 1
+            ');
+            $fetchShiftStmt->execute(['id' => $shiftId]);
+            $deletedShift = $fetchShiftStmt->fetch(PDO::FETCH_ASSOC);
+
             $stmt = $pdo->prepare('DELETE FROM shift_assignments WHERE shift_id = :id');
             $stmt->execute(['id' => $shiftId]);
+
+            if ($deletedShift && $stmt->rowCount() > 0) {
+                logAudit(
+                    $pdo,
+                    'schedule.shift_deleted',
+                    'shift_assignment',
+                    $shiftId,
+                    'Removed shift assignment #' . $shiftId . ' for employee #' . $deletedShift['employee_id'] . ' on ' . $deletedShift['shift_date'],
+                    $deletedShift,
+                    null
+                );
+            }
+
             $success = 'Shift assignment removed successfully.';
         } catch (Exception $e) {
             $error = 'Failed to delete shift: ' . $e->getMessage();
         }
     } elseif ($action === 'email_week_schedules') {
-        require_once __DIR__ . '/../includes/schedule_mailer.php';
-        $mailResult = sendWeeklyScheduleEmails($pdo, $mondayDate, $sundayDate, true);
+        $stmt = $pdo->prepare('
+            SELECT
+                sa.employee_id,
+                sa.shift_date,
+                sa.start_time,
+                sa.end_time,
+                sa.location,
+                st.template_name,
+                e.first_name,
+                e.last_name,
+                COALESCE(NULLIF(TRIM(e.work_email), ""), NULLIF(TRIM(u.email), "")) AS target_email
+            FROM shift_assignments sa
+            JOIN employees e ON sa.employee_id = e.employee_id
+            LEFT JOIN users u ON e.user_id = u.user_id
+            LEFT JOIN shift_templates st ON sa.shift_template_id = st.shift_template_id
+            WHERE e.employment_status = "active"
+              AND sa.shift_date BETWEEN :monday AND :sunday
+            ORDER BY e.employee_id ASC, sa.shift_date ASC, sa.start_time ASC
+        ');
+        $stmt->execute([
+            'monday' => $mondayDate,
+            'sunday' => $sundayDate,
+        ]);
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-        if ($mailResult['sent'] > 0) {
-            $success = 'Emailed schedules for ' . date('M j', strtotime($mondayDate)) . '–' . date('M j', strtotime($sundayDate)) . " to {$mailResult['sent']} employee(s).";
-            if ($mailResult['skipped_no_email'] > 0) {
-                $success .= " Skipped {$mailResult['skipped_no_email']} employee(s) with no email on file.";
+        $byEmployee = [];
+        foreach ($rows as $r) {
+            $empId = (int)$r['employee_id'];
+            if (!isset($byEmployee[$empId])) {
+                $byEmployee[$empId] = [
+                    'first_name' => $r['first_name'],
+                    'last_name'  => $r['last_name'],
+                    'email'      => $r['target_email'],
+                    'shifts'     => [],
+                ];
             }
-        } elseif (!empty($mailResult['errors'])) {
-            $error = 'Failed to send schedule emails: ' . implode('; ', $mailResult['errors']);
+            $byEmployee[$empId]['shifts'][] = $r;
+        }
+
+        $queuedCount   = 0;
+        $skippedNoMail = 0;
+        $weekLabel     = date('M j, Y', strtotime($mondayDate)) . ' – ' . date('M j, Y', strtotime($sundayDate));
+
+        foreach ($byEmployee as $empId => $empData) {
+            $rcptEmail = trim((string)($empData['email'] ?? ''));
+            if ($rcptEmail === '' || !filter_var($rcptEmail, FILTER_VALIDATE_EMAIL)) {
+                $skippedNoMail++;
+                continue;
+            }
+
+            $lines = [];
+            foreach ($empData['shifts'] as $s) {
+                $dayStr   = date('l, M j', strtotime($s['shift_date']));
+                $timeStr  = date('g:i A', strtotime($s['start_time'])) . ' – ' . date('g:i A', strtotime($s['end_time']));
+                $shiftLbl = $s['template_name'] ?? 'Work Shift';
+                $locStr   = $s['location'] ?? 'Main Office';
+                $lines[]  = "- {$dayStr}: {$timeStr} ({$shiftLbl} @ {$locStr})";
+            }
+
+            $fullName = trim((string)$empData['first_name'] . ' ' . (string)$empData['last_name']);
+            $bodyText = "Hi {$empData['first_name']},\n\n"
+                      . "Here are your scheduled shifts for {$weekLabel}:\n\n"
+                      . implode("\n", $lines) . "\n\n"
+                      . "Please check your dashboard for any updates.\n";
+
+            if (enqueueEmail($pdo, $rcptEmail, "Your Work Schedule ({$weekLabel})", $bodyText, $fullName !== '' ? $fullName : null) !== false) {
+                $queuedCount++;
+            }
+        }
+
+        if ($queuedCount > 0) {
+            logAudit(
+                $pdo,
+                'schedule.emailed',
+                'schedule',
+                null,
+                'Queued weekly schedules (' . $mondayDate . ' to ' . $sundayDate . ') for ' . $queuedCount . ' employee(s)',
+                null,
+                [
+                    'week_start'       => $mondayDate,
+                    'week_end'         => $sundayDate,
+                    'queued_count'     => $queuedCount,
+                    'skipped_no_email' => $skippedNoMail,
+                ]
+            );
+
+            $success = 'Queued schedules for ' . date('M j', strtotime($mondayDate)) . '–' . date('M j', strtotime($sundayDate)) . " for {$queuedCount} employee(s).";
+            if ($skippedNoMail > 0) {
+                $success .= " Skipped {$skippedNoMail} employee(s) with no email on file.";
+            }
         } else {
             $error = 'No scheduled employees with valid email addresses found for this week.';
         }
@@ -154,6 +256,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $canManageSchedule) {
 
                 $pdo->commit();
                 $empCount = count($employeeIds);
+
+                $rangePayload = [
+                    'employee_ids'      => $employeeIds,
+                    'shift_template_id' => $shiftTemplateId,
+                    'start_date'        => $startDateStr,
+                    'end_date'          => $endDateStr,
+                    'working_days'      => array_values($workingDays),
+                    'start_time'        => $startTimeSql,
+                    'end_time'          => $endTimeSql,
+                    'location'          => $location,
+                    'inserted_count'    => $insertedCount,
+                    'skipped_leave'     => $skippedLeave,
+                    'skipped_existing'  => $skippedExisting,
+                ];
+
+                logAudit(
+                    $pdo,
+                    'schedule.range_created',
+                    'schedule',
+                    null,
+                    'Scheduled ' . $insertedCount . ' shift(s) across ' . $empCount . ' employee(s) (' . $startDateStr . ' to ' . $endDateStr . ')',
+                    null,
+                    $rangePayload
+                );
+
                 $success = "Scheduled {$insertedCount} shift(s) across {$empCount} employee(s).";
                 if ($skippedLeave > 0) {
                     $success .= " Skipped {$skippedLeave} day(s) due to approved time off.";
@@ -232,7 +359,7 @@ require_once __DIR__ . '/../includes/header.php';
             <a href="schedule.php?week=0" class="btn-reset" style="text-decoration: none; font-size: 0.85rem;">Current Week</a>
             <a href="schedule.php?week=<?= $weekOffset + 1 ?>" class="btn-reset" style="text-decoration: none; font-size: 0.85rem;">Next Week →</a>
             <?php if ($canManageSchedule): ?>
-                <form method="POST" action="schedule.php?week=<?= $weekOffset ?>" style="margin: 0;" onsubmit="return confirm('Email this week\'s schedule to all scheduled employees?');">
+                <form method="POST" action="schedule.php?week=<?= $weekOffset ?>" style="margin: 0;" onsubmit="return confirm('Queue this week\'s schedule emails for all scheduled employees?');">
                     <?= csrfField() ?>
                     <input type="hidden" name="action" value="email_week_schedules">
                     <button type="submit" class="btn-submit" style="padding: 0.45rem 0.85rem; font-size: 0.85rem; width: auto;">Email Week Schedules</button>

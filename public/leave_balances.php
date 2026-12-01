@@ -31,14 +31,45 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($action === 'delete' && $balanceId) {
         try {
+            $oldStmt = $pdo->prepare('
+                SELECT balance_id, employee_id, leave_type_id, fiscal_year, total_allocated, carryover_hours, used_hours
+                FROM leave_balances
+                WHERE balance_id = :id
+                LIMIT 1
+            ');
+            $oldStmt->execute(['id' => $balanceId]);
+            $oldBal = $oldStmt->fetch(PDO::FETCH_ASSOC);
+
             $stmt = $pdo->prepare('DELETE FROM leave_balances WHERE balance_id = :id');
             $stmt->execute(['id' => $balanceId]);
+
+            if ($oldBal && $stmt->rowCount() > 0) {
+                logAudit(
+                    $pdo,
+                    'leave_balance.deleted',
+                    'leave_balance',
+                    $balanceId,
+                    'Deleted leave balance #' . $balanceId . ' for employee #' . $oldBal['employee_id'] . ' (' . $oldBal['fiscal_year'] . ')',
+                    $oldBal,
+                    null
+                );
+            }
+
             $success = 'Employee leave balance entry deleted successfully.';
         } catch (Exception $e) {
             $error = 'Failed to delete record: ' . $e->getMessage();
         }
     } elseif ($action === 'update' && $balanceId) {
         try {
+            $oldStmt = $pdo->prepare('
+                SELECT balance_id, employee_id, leave_type_id, fiscal_year, total_allocated, carryover_hours, used_hours
+                FROM leave_balances
+                WHERE balance_id = :id
+                LIMIT 1
+            ');
+            $oldStmt->execute(['id' => $balanceId]);
+            $oldBal = $oldStmt->fetch(PDO::FETCH_ASSOC) ?: null;
+
             $stmt = $pdo->prepare('
                 UPDATE leave_balances 
                 SET total_allocated = :allocated, carryover_hours = :carryover, used_hours = :used
@@ -50,6 +81,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'used'      => $usedHours,
                 'id'        => $balanceId
             ]);
+
+            logAudit(
+                $pdo,
+                'leave_balance.updated',
+                'leave_balance',
+                $balanceId,
+                'Updated leave balance #' . $balanceId . ($oldBal ? ' for employee #' . $oldBal['employee_id'] : ''),
+                $oldBal,
+                [
+                    'balance_id'      => $balanceId,
+                    'employee_id'     => $oldBal['employee_id'] ?? $employeeId,
+                    'leave_type_id'   => $oldBal['leave_type_id'] ?? $leaveTypeId,
+                    'fiscal_year'     => $oldBal['fiscal_year'] ?? $fiscalYear,
+                    'total_allocated' => $totalAllocated,
+                    'carryover_hours' => $carryoverHours,
+                    'used_hours'      => $usedHours,
+                ]
+            );
+
             $success = 'Leave allocation updated successfully.';
         } catch (Exception $e) {
             $error = 'Failed to update balance: ' . $e->getMessage();
@@ -59,6 +109,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $error = 'Employee, leave type, and fiscal year are required.';
         } else {
             try {
+                $existingStmt = $pdo->prepare('
+                    SELECT balance_id, employee_id, leave_type_id, fiscal_year, total_allocated, carryover_hours, used_hours
+                    FROM leave_balances
+                    WHERE employee_id = :emp_id AND leave_type_id = :type_id AND fiscal_year = :year
+                    LIMIT 1
+                ');
+                $existingStmt->execute([
+                    'emp_id'  => $employeeId,
+                    'type_id' => $leaveTypeId,
+                    'year'    => $fiscalYear,
+                ]);
+                $existingBal = $existingStmt->fetch(PDO::FETCH_ASSOC) ?: null;
+
                 // Upsert on unique key (employee_id, leave_type_id, fiscal_year)
                 $stmt = $pdo->prepare('
                     INSERT INTO leave_balances (employee_id, leave_type_id, fiscal_year, total_allocated, carryover_hours, used_hours)
@@ -76,6 +139,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'carryover' => $carryoverHours,
                     'used'      => $usedHours
                 ]);
+
+                $targetId = $existingBal ? (int)$existingBal['balance_id'] : (int)$pdo->lastInsertId();
+
+                logAudit(
+                    $pdo,
+                    'leave_balance.assigned',
+                    'leave_balance',
+                    $targetId ?: null,
+                    'Assigned leave balance (' . $totalAllocated . 'h) to employee #' . $employeeId . ' for FY ' . $fiscalYear,
+                    $existingBal,
+                    [
+                        'balance_id'      => $targetId ?: null,
+                        'employee_id'     => $employeeId,
+                        'leave_type_id'   => $leaveTypeId,
+                        'fiscal_year'     => $fiscalYear,
+                        'total_allocated' => $totalAllocated,
+                        'carryover_hours' => $carryoverHours,
+                        'used_hours'      => $usedHours,
+                    ]
+                );
+
                 $success = 'Leave balance allocated successfully.';
             } catch (Exception $e) {
                 $error = 'Failed to save balance: ' . $e->getMessage();

@@ -77,6 +77,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
 
                 $pdo->commit();
+
+                logAudit(
+                    $pdo,
+                    'leave.' . $action,
+                    'leave_request',
+                    $requestId,
+                    ucfirst($action) . ' leave request #' . $requestId . ' for employee #' . $req['employee_id'] . ' (' . $req['start_date'] . ' to ' . $req['end_date'] . ')',
+                    ['status' => $req['status']],
+                    [
+                        'status'         => $action,
+                        'approver_id'    => $approverEmployeeId ? (int)$approverEmployeeId : null,
+                        'employee_id'    => (int)$req['employee_id'],
+                        'leave_type_id'  => (int)$req['leave_type_id'],
+                        'start_date'     => $req['start_date'],
+                        'end_date'       => $req['end_date'],
+                        'total_hours'    => (float)$req['total_hours'],
+                        'removed_shifts' => $removedShifts,
+                    ]
+                );
+
                 $success = 'Request #' . $requestId . ' has been marked as ' . ucfirst($action) . '.';
                 if ($action === 'approved' && $removedShifts > 0) {
                     $success .= ' Removed ' . $removedShifts . ' conflicting shift(s) from the roster.';

@@ -134,6 +134,51 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             $pdo->commit();
+
+            // Map role IDs to names for readable audit snapshot
+            $roleNameMap = [];
+            foreach ($allRoles as $r) {
+                $roleNameMap[(int)$r['role_id']] = $r['role_name'];
+            }
+            $assignedRoleNames = [];
+            if ($createAccount && !empty($selectedRoles)) {
+                foreach ($selectedRoles as $rId) {
+                    $rInt = (int)$rId;
+                    $assignedRoleNames[] = $roleNameMap[$rInt] ?? ('role#' . $rInt);
+                }
+            }
+
+            logAudit(
+                $pdo,
+                'employee.created',
+                'employee',
+                $newEmployeeId,
+                'Onboarded employee ' . $firstName . ' ' . $lastName . ' (#' . $newEmployeeId . ')',
+                null,
+                [
+                    'employee_id'        => (int)$newEmployeeId,
+                    'first_name'         => $firstName,
+                    'last_name'          => $lastName,
+                    'work_email'         => $workEmail,
+                    'has_phone'          => $phoneNumber !== '',
+                    'department_id'      => $departmentId,
+                    'position_id'        => $positionId,
+                    'manager_id'         => $managerId,
+                    'location_id'        => $locationId,
+                    'employment_status'  => $employmentStatus,
+                    'employment_type'    => $employmentType,
+                    'hire_date'          => $hireDate,
+                    'account_created'    => $createAccount,
+                    'user_id'            => $userId ? (int)$userId : null,
+                    'username'           => $createAccount ? $username : null,
+                    'user_active'        => $createAccount ? $isActiveAcc : null,
+                    'roles'              => $assignedRoleNames,
+                    'initial_pay_type'   => ($payTypeId && $payRate > 0) ? $payTypeId : null,
+                    'initial_pay_rate'   => ($payTypeId && $payRate > 0) ? $payRate : null,
+                    'initial_pay_freq'   => ($payTypeId && $payRate > 0) ? $payFrequency : null,
+                ]
+            );
+
             $success = "Employee '{$firstName} {$lastName}' added successfully!";
         } catch (Exception $e) {
             if ($pdo->inTransaction()) { $pdo->rollBack(); }

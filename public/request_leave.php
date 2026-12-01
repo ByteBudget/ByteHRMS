@@ -97,6 +97,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'hours'      => $totalHours,
                     'reason'     => $reason
                 ]);
+                $newRequestId = $pdo->lastInsertId();
+
+                logAudit(
+                    $pdo,
+                    'leave.requested',
+                    'leave_request',
+                    $newRequestId,
+                    'Submitted leave request #' . $newRequestId . ' for ' . $totalHours . 'h (' . $startDate . ' to ' . $endDate . ')',
+                    null,
+                    [
+                        'request_id'    => (int)$newRequestId,
+                        'employee_id'   => (int)$employeeId,
+                        'leave_type_id' => $leaveTypeId,
+                        'start_date'    => $startDate,
+                        'end_date'      => $endDate,
+                        'total_hours'   => $totalHours,
+                        'status'        => 'pending',
+                        'reason'        => $reason !== '' ? $reason : null,
+                    ]
+                );
+
                 $success = "Your request for {$totalHours} working hours has been submitted!";
             } catch (Exception $e) {
                 $error = 'Failed to submit request: ' . $e->getMessage();

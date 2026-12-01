@@ -34,8 +34,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     try {
         if ($action === 'delete' && $planId) {
+            $oldStmt = $pdo->prepare('
+                SELECT bp.plan_id, bp.plan_name, bp.provider_name, bp.plan_type,
+                       ber.waiting_period_days, ber.min_weekly_hours
+                FROM benefit_plans bp
+                LEFT JOIN benefit_eligibility_rules ber ON bp.plan_id = ber.plan_id
+                WHERE bp.plan_id = :id
+                LIMIT 1
+            ');
+            $oldStmt->execute(['id' => $planId]);
+            $oldPlan = $oldStmt->fetch(PDO::FETCH_ASSOC);
+
             $stmt = $pdo->prepare('DELETE FROM benefit_plans WHERE plan_id = :id');
             $stmt->execute(['id' => $planId]);
+
+            if ($oldPlan && $stmt->rowCount() > 0) {
+                logAudit(
+                    $pdo,
+                    'benefit_plan.deleted',
+                    'benefit_plan',
+                    $planId,
+                    'Deleted benefit plan "' . $oldPlan['plan_name'] . '" (#' . $planId . ')',
+                    $oldPlan,
+                    null
+                );
+            }
+
             $success = 'Benefit plan deleted successfully.';
         } else {
             $planName     = trim($_POST['plan_name'] ?? '');
@@ -54,6 +78,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (empty($planName) || empty($providerName)) {
                 $error = 'Plan Name and Provider Name are required.';
             } elseif ($action === 'update' && $planId) {
+                $oldStmt = $pdo->prepare('
+                    SELECT bp.plan_id, bp.plan_name, bp.provider_name, bp.plan_type,
+                           ber.waiting_period_days, ber.min_weekly_hours
+                    FROM benefit_plans bp
+                    LEFT JOIN benefit_eligibility_rules ber ON bp.plan_id = ber.plan_id
+                    WHERE bp.plan_id = :id
+                    LIMIT 1
+                ');
+                $oldStmt->execute(['id' => $planId]);
+                $oldPlan = $oldStmt->fetch(PDO::FETCH_ASSOC) ?: null;
+
                 $pdo->beginTransaction();
 
                 $stmt = $pdo->prepare('
@@ -89,6 +124,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
 
                 $pdo->commit();
+
+                logAudit(
+                    $pdo,
+                    'benefit_plan.updated',
+                    'benefit_plan',
+                    $planId,
+                    'Updated benefit plan "' . $planName . '" (#' . $planId . ')',
+                    $oldPlan,
+                    [
+                        'plan_id'             => $planId,
+                        'plan_name'           => $planName,
+                        'provider_name'       => $providerName,
+                        'plan_type'           => $planType,
+                        'waiting_period_days' => $waitDays,
+                        'min_weekly_hours'    => $minHours,
+                    ]
+                );
+
                 $success = 'Benefit plan updated successfully.';
             } else {
                 $pdo->beginTransaction();
@@ -115,6 +168,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ]);
 
                 $pdo->commit();
+
+                logAudit(
+                    $pdo,
+                    'benefit_plan.created',
+                    'benefit_plan',
+                    $newPlanId,
+                    'Created benefit plan "' . $planName . '" (#' . $newPlanId . ')',
+                    null,
+                    [
+                        'plan_id'             => (int)$newPlanId,
+                        'plan_name'           => $planName,
+                        'provider_name'       => $providerName,
+                        'plan_type'           => $planType,
+                        'waiting_period_days' => $waitDays,
+                        'min_weekly_hours'    => $minHours,
+                    ]
+                );
+
                 $success = 'Benefit plan added successfully.';
             }
         }

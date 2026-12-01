@@ -76,6 +76,8 @@ $currentPage = basename($_SERVER['PHP_SELF']);
         <a href="benefit_enrollments.php" class="sidebar-nav-item <?= $currentPage === 'benefit_enrollments.php' ? 'active' : '' ?>">Benefit Enrollments</a>
 
         <div class="sidebar-section-title" style="margin-top: 1rem;">System & Security</div>
+        <a href="alert_settings.php" class="sidebar-nav-item <?= $currentPage === 'alert_settings.php' ? 'active' : '' ?>">Email Notifications</a>
+        <a href="smtp_settings.php" class="sidebar-nav-item <?= $currentPage === 'smtp_settings.php' ? 'active' : '' ?>">Email Settings</a>
         <a href="ldap_connect.php" class="sidebar-nav-item <?= $currentPage === 'ldap_connect.php' ? 'active' : '' ?>">LDAP Integration</a>
         <a href="sync_ldap.php" class="sidebar-nav-item <?= $currentPage === 'sync_ldap.php' ? 'active' : '' ?>">LDAP Directory Sync</a>
     <?php endif; ?>

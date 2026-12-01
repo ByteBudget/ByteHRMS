@@ -27,16 +27,52 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($action === 'delete' && $deptId) {
         try {
+            $oldStmt = $pdo->prepare('SELECT department_id, department_name, parent_department_id FROM departments WHERE department_id = :id LIMIT 1');
+            $oldStmt->execute(['id' => $deptId]);
+            $oldDept = $oldStmt->fetch(PDO::FETCH_ASSOC);
+
             $stmt = $pdo->prepare('DELETE FROM departments WHERE department_id = :id');
             $stmt->execute(['id' => $deptId]);
+
+            if ($oldDept && $stmt->rowCount() > 0) {
+                logAudit(
+                    $pdo,
+                    'department.deleted',
+                    'department',
+                    $deptId,
+                    'Deleted department "' . $oldDept['department_name'] . '" (#' . $deptId . ')',
+                    $oldDept,
+                    null
+                );
+            }
+
             $success = 'Department deleted successfully.';
         } catch (Exception $e) {
             $error = 'Failed to delete department: ' . $e->getMessage();
         }
     } elseif ($action === 'update' && $deptId) {
         if (!empty($deptName)) {
+            $oldStmt = $pdo->prepare('SELECT department_id, department_name, parent_department_id FROM departments WHERE department_id = :id LIMIT 1');
+            $oldStmt->execute(['id' => $deptId]);
+            $oldDept = $oldStmt->fetch(PDO::FETCH_ASSOC) ?: null;
+
             $stmt = $pdo->prepare('UPDATE departments SET department_name = :name, parent_department_id = :parent WHERE department_id = :id');
             $stmt->execute(['name' => $deptName, 'parent' => $parentId, 'id' => $deptId]);
+
+            logAudit(
+                $pdo,
+                'department.updated',
+                'department',
+                $deptId,
+                'Updated department "' . $deptName . '" (#' . $deptId . ')',
+                $oldDept,
+                [
+                    'department_id'        => $deptId,
+                    'department_name'      => $deptName,
+                    'parent_department_id' => $parentId,
+                ]
+            );
+
             $success = 'Department updated successfully.';
         } else {
             $error = 'Department name cannot be empty.';
@@ -45,6 +81,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!empty($deptName)) {
             $stmt = $pdo->prepare('INSERT INTO departments (department_name, parent_department_id) VALUES (:name, :parent)');
             $stmt->execute(['name' => $deptName, 'parent' => $parentId]);
+            $newDeptId = $pdo->lastInsertId();
+
+            logAudit(
+                $pdo,
+                'department.created',
+                'department',
+                $newDeptId,
+                'Created department "' . $deptName . '" (#' . $newDeptId . ')',
+                null,
+                [
+                    'department_id'        => (int)$newDeptId,
+                    'department_name'      => $deptName,
+                    'parent_department_id' => $parentId,
+                ]
+            );
+
             $success = 'Department created successfully.';
         } else {
             $error = 'Department name cannot be empty.';

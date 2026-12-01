@@ -45,7 +45,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $timeZone = trim($_POST['time_zone'] ?? 'America/Denver');
 
     if (!empty($name) && !empty($email)) {
-        $updatedCompany = [
+        $previousCompany = $company;
+        $updatedCompany  = [
             'name'      => $name,
             'tax_id'    => $taxId,
             'email'     => $email,
@@ -59,6 +60,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         if (@file_put_contents($configFile, $exportCode) !== false) {
             $company = $updatedCompany;
+            logAudit(
+                $pdo,
+                'settings.company_updated',
+                'settings',
+                null,
+                'Updated company details for "' . $name . '"',
+                $previousCompany,
+                $updatedCompany
+            );
             $success = 'Company details updated successfully.';
         } else {
             $error = 'Failed to write to `config/company.php`. Please verify server permissions.';

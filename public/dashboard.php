@@ -1,8 +1,19 @@
 <?php
 // public/dashboard.php - Classic System Command Center Dashboard
 require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../includes/announcements.php';
 
 requireLogin();
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'dismiss_announcement') {
+    verifyCsrf();
+    $dismissId = filter_input(INPUT_POST, 'announcement_id', FILTER_VALIDATE_INT) ?: 0;
+    if ($dismissId > 0) {
+        $_SESSION['dismissed_announcements'][$dismissId] = true;
+    }
+    header('Location: dashboard.php');
+    exit;
+}
 
 $userId     = $_SESSION['user_id'] ?? null;
 $employeeId = $_SESSION['employee_id'] ?? null;
@@ -23,14 +34,11 @@ $empDetails = null;
 if ($employeeId) {
     $empStmt = $pdo->prepare('
         SELECT e.*, d.department_name, jp.job_title,
-               m.first_name AS mgr_first, m.last_name AS mgr_last,
-               ch.pay_rate, pt.type_name AS pay_type_name
+               m.first_name AS mgr_first, m.last_name AS mgr_last
         FROM employees e
         LEFT JOIN departments d ON e.department_id = d.department_id
         LEFT JOIN job_positions jp ON e.position_id = jp.position_id
         LEFT JOIN employees m ON e.manager_id = m.employee_id
-        LEFT JOIN compensation_history ch ON e.employee_id = ch.employee_id AND (ch.end_date IS NULL OR ch.end_date >= CURRENT_DATE())
-        LEFT JOIN pay_types pt ON ch.pay_type_id = pt.pay_type_id
         WHERE e.employee_id = :employee_id
         LIMIT 1
     ');
@@ -38,35 +46,7 @@ if ($employeeId) {
     $empDetails = $empStmt->fetch();
 }
 
-// 2. Fetch Active Time Attendance Status
-$activeLog = null;
-if ($employeeId) {
-    $logStmt = $pdo->prepare('
-        SELECT * FROM time_attendance_logs 
-        WHERE employee_id = :emp_id AND clock_out IS NULL 
-        ORDER BY clock_in DESC LIMIT 1
-    ');
-    $logStmt->execute(['emp_id' => $employeeId]);
-    $activeLog = $logStmt->fetch();
-}
-
-// 3. Fetch Worked Hours Current Pay Period (Last 14 days)
-$periodHours = 0.00;
-$periodOvertime = 0.00;
-if ($employeeId) {
-    $hoursStmt = $pdo->prepare('
-        SELECT SUM(total_hours_worked) AS total_worked, SUM(overtime_hours) AS total_ot
-        FROM time_attendance_logs
-        WHERE employee_id = :emp_id AND clock_in >= DATE_SUB(CURRENT_DATE(), INTERVAL 14 DAY)
-    ');
-    $hoursStmt->execute(['emp_id' => $employeeId]);
-    if ($hRow = $hoursStmt->fetch()) {
-        $periodHours    = (float)($hRow['total_worked'] ?? 0.00);
-        $periodOvertime = (float)($hRow['total_ot'] ?? 0.00);
-    }
-}
-
-// 4. Fetch Upcoming Assigned Shifts
+// 2. Fetch Upcoming Assigned Shifts
 $upcomingShifts = [];
 if ($employeeId) {
     $shiftStmt = $pdo->prepare('
@@ -80,7 +60,7 @@ if ($employeeId) {
     $upcomingShifts = $shiftStmt->fetchAll();
 }
 
-// 5. Fetch Leave Balances for Current Year
+// 3. Fetch Leave Balances for Current Year
 $currentYear = date('Y');
 $leaveBalances = [];
 if ($employeeId) {
@@ -94,7 +74,7 @@ if ($employeeId) {
     $leaveBalances = $lbStmt->fetchAll();
 }
 
-// 6. Fetch Pending Approvals Queue for Supervisors
+// 4. Fetch Pending Approvals Queue for Supervisors
 $pendingApprovals = [];
 if (hasRole('admin') || hasRole('manager') || hasRole('hr_specialist')) {
     $appStmt = $pdo->query('
@@ -107,6 +87,13 @@ if (hasRole('admin') || hasRole('manager') || hasRole('hr_specialist')) {
     ');
     $pendingApprovals = $appStmt->fetchAll();
 }
+
+// 5. Fetch Active Login Banner Announcements (excluding ones dismissed in this session)
+$dismissedMap = $_SESSION['dismissed_announcements'] ?? [];
+$bannerAnnouncements = array_values(array_filter(
+    getActiveBannerAnnouncements($pdo, 3),
+    static fn(array $row): bool => empty($dismissedMap[(int)$row['announcement_id']])
+));
 
 $pageTitle = 'Dashboard - Command Center';
 require_once __DIR__ . '/../includes/header.php';
@@ -129,47 +116,47 @@ require_once __DIR__ . '/../includes/header.php';
         </div>
     </div>
 
-    <!-- METRICS OVERVIEW CARDS -->
-    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1.25rem; margin-bottom: 1.5rem;">
-        
-        <!-- Metric 1: Time Clock Status -->
-        <div class="card" style="margin: 0; padding: 1.25rem; display: flex; align-items: center; justify-content: space-between;">
-            <div>
-                <small style="color: #718096; font-weight: 600; text-transform: uppercase; font-size: 0.75rem;">Punch Status</small>
-                <div style="font-size: 1.25rem; font-weight: 700; margin-top: 0.2rem;">
-                    <?php if (!$activeLog): ?>
-                        <span style="color: #718096;">Clocked Out</span>
-                    <?php elseif ($activeLog['log_status'] === 'on_break'): ?>
-                        <span style="color: #dd6b20;">On Break</span>
-                    <?php else: ?>
-                        <span style="color: #38a169;">Clocked In</span>
-                    <?php endif; ?>
+    <?php if (!empty($bannerAnnouncements)): ?>
+        <div style="display: flex; flex-direction: column; gap: 0.75rem; margin-bottom: 1.5rem;">
+            <?php foreach ($bannerAnnouncements as $ann):
+                $sev = (string)($ann['severity'] ?? 'info');
+                $borderColor = $sev === 'urgent' ? '#c53030' : ($sev === 'warning' ? '#d69e2e' : '#3182ce');
+                $bgColor     = $sev === 'urgent' ? '#fff5f5' : ($sev === 'warning' ? '#fffff0' : '#ebf8ff');
+                $titleColor  = $sev === 'urgent' ? '#9b2c2c' : ($sev === 'warning' ? '#975a16' : '#2b6cb0');
+            ?>
+                <div class="card" style="margin: 0; padding: 0.9rem 1.15rem; background: <?= $bgColor ?>; border-left: 4px solid <?= $borderColor ?>;">
+                    <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem;">
+                        <div>
+                            <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+                                <?php if (!empty($ann['is_pinned'])): ?>
+                                    <span class="badge badge-shift" style="font-size: 0.72rem;">Pinned</span>
+                                <?php endif; ?>
+                                <strong style="color: <?= $titleColor ?>; font-size: 0.98rem;">
+                                    <?= htmlspecialchars((string)$ann['title']) ?>
+                                </strong>
+                                <span style="color: #718096; font-size: 0.8rem;">
+                                    • <?= htmlspecialchars((string)$ann['author_name']) ?> • <?= date('M j, Y', strtotime((string)$ann['created_at'])) ?>
+                                </span>
+                            </div>
+                            <p style="margin: 0.4rem 0 0; color: #2d3748; font-size: 0.9rem; white-space: pre-line;">
+                                <?= htmlspecialchars((string)$ann['body']) ?>
+                            </p>
+                        </div>
+
+                        <div style="display: flex; align-items: center; gap: 0.5rem; flex-shrink: 0;">
+                            <a href="announcements.php" style="font-size: 0.8rem; color: <?= $titleColor ?>; font-weight: 600; text-decoration: none;">History</a>
+                            <form method="POST" action="dashboard.php" style="margin: 0;">
+                                <?= csrfField() ?>
+                                <input type="hidden" name="action" value="dismiss_announcement">
+                                <input type="hidden" name="announcement_id" value="<?= (int)$ann['announcement_id'] ?>">
+                                <button type="submit" style="background: none; border: 1px solid #cbd5e0; border-radius: 4px; color: #4a5568; font-size: 0.78rem; padding: 0.2rem 0.5rem; cursor: pointer;">Dismiss</button>
+                            </form>
+                        </div>
+                    </div>
                 </div>
-            </div>
-            <a href="time_clock.php" class="btn-submit" style="padding: 0.45rem 0.85rem; font-size: 0.85rem; text-decoration: none; width: auto;">Launch Clock →</a>
+            <?php endforeach; ?>
         </div>
-
-        <!-- Metric 2: Worked Hours -->
-        <div class="card" style="margin: 0; padding: 1.25rem;">
-            <small style="color: #718096; font-weight: 600; text-transform: uppercase; font-size: 0.75rem;">Hours Logged (14 Days)</small>
-            <div style="font-size: 1.35rem; font-weight: 700; color: #2b6cb0; margin-top: 0.2rem;">
-                <?= number_format($periodHours, 2) ?> <span style="font-size: 0.85rem; font-weight: 400; color: #4a5568;">hrs</span>
-                <?php if ($periodOvertime > 0): ?>
-                    <span style="font-size: 0.8rem; color: #e53e3e; font-weight: 600;">(+<?= number_format($periodOvertime, 2) ?> OT)</span>
-                <?php endif; ?>
-            </div>
-        </div>
-
-        <!-- Metric 3: Primary Pay Rate -->
-        <div class="card" style="margin: 0; padding: 1.25rem;">
-            <small style="color: #718096; font-weight: 600; text-transform: uppercase; font-size: 0.75rem;">Pay Rate / Model</small>
-            <div style="font-size: 1.35rem; font-weight: 700; color: #2b6cb0; margin-top: 0.2rem;">
-                $<?= number_format($empDetails['pay_rate'] ?? 0, 2) ?>
-                <span style="font-size: 0.85rem; font-weight: 400; color: #4a5568;">/ <?= htmlspecialchars(strtolower($empDetails['pay_type_name'] ?? 'hourly')) ?></span>
-            </div>
-        </div>
-
-    </div>
+    <?php endif; ?>
 
     <!-- MAIN DASHBOARD CONTENT GRID -->
     <div style="display: grid; grid-template-columns: 2fr 1fr 280px; gap: 1.25rem; align-items: flex-start; margin-bottom: 1.5rem;">
@@ -262,10 +249,7 @@ require_once __DIR__ . '/../includes/header.php';
                 <h3 style="margin-top: 0; color: #2b6cb0; font-size: 0.95rem;">Quick Navigation</h3>
                 <div style="display: flex; flex-direction: column; gap: 0.5rem; margin-top: 0.75rem;">
                     <a href="request_leave.php" class="btn-reset" style="text-align: left; padding: 0.5rem 0.75rem; font-size: 0.85rem; text-decoration: none;">Request Time Off</a>
-                    <?php if (hasRole('admin') || hasRole('manager') || hasRole('hr_specialist')): ?>
-                        <a href="admin_time_entry.php" class="btn-reset" style="text-align: left; padding: 0.5rem 0.75rem; font-size: 0.85rem; text-decoration: none;">Timesheets Entry</a>
-                        <a href="payroll_report.php" class="btn-reset" style="text-align: left; padding: 0.5rem 0.75rem; font-size: 0.85rem; text-decoration: none;">Payroll Summary Report</a>
-                    <?php endif; ?>
+                    <a href="announcements.php" class="btn-reset" style="text-align: left; padding: 0.5rem 0.75rem; font-size: 0.85rem; text-decoration: none;">Announcements History</a>
                 </div>
             </div>
 

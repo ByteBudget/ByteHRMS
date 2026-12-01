@@ -37,6 +37,8 @@ if (file_exists($configFile)) {
     ];
 }
 
+$previousConfig = $config;
+
 $error   = '';
 $success = '';
 $testLog = [];
@@ -122,12 +124,45 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $testLog[] = "ERROR: " . $error;
             }
         }
+
+        if ($action === 'test_connection') {
+            logAudit(
+                $pdo,
+                'ldap.connection_tested',
+                'ldap',
+                null,
+                'Tested LDAP connection to ' . $host . ':' . $port . (empty($error) ? ' (succeeded)' : ' (failed)'),
+                null,
+                [
+                    'host'    => $host,
+                    'port'    => $port,
+                    'base_dn' => $baseDn,
+                    'success' => empty($error),
+                ]
+            );
+        }
     }
 
     if ($action === 'save_config' && empty($error)) {
         $exportCode = "<?php\n// config/ldap.php - LDAP Connection & Directory Settings\n\nreturn " . var_export($newConfig, true) . ";\n";
         
         if (@file_put_contents($configFile, $exportCode) !== false) {
+            $oldAudit = $previousConfig;
+            $oldAudit['bind_pass'] = !empty($previousConfig['bind_pass']) ? '********' : '';
+
+            $newAudit = $newConfig;
+            $newAudit['bind_pass'] = !empty($newConfig['bind_pass']) ? '********' : '';
+
+            logAudit(
+                $pdo,
+                'ldap.config_updated',
+                'ldap',
+                null,
+                'Updated LDAP directory configuration (' . $host . ':' . $port . ')',
+                $oldAudit,
+                $newAudit
+            );
+
             $success = 'LDAP configuration updated and saved successfully!';
         } else {
             $error = 'Failed to write to file `config/ldap.php`. Please verify server directory write permissions.';

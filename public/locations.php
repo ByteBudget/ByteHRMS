@@ -25,8 +25,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     try {
         if ($action === 'delete' && $locationId) {
+            $oldStmt = $pdo->prepare('
+                SELECT location_id, location_name, address_line1, address_line2, city, state_province, postal_code, country, phone_number, is_active
+                FROM locations
+                WHERE location_id = :id
+                LIMIT 1
+            ');
+            $oldStmt->execute(['id' => $locationId]);
+            $oldLoc = $oldStmt->fetch(PDO::FETCH_ASSOC);
+
             $stmt = $pdo->prepare('DELETE FROM locations WHERE location_id = :id');
             $stmt->execute(['id' => $locationId]);
+
+            if ($oldLoc && $stmt->rowCount() > 0) {
+                logAudit(
+                    $pdo,
+                    'location.deleted',
+                    'location',
+                    $locationId,
+                    'Deleted location "' . $oldLoc['location_name'] . '" (#' . $locationId . ')',
+                    $oldLoc,
+                    null
+                );
+            }
+
             $success = 'Location deleted successfully.';
         } else {
             $locationName = trim($_POST['location_name'] ?? '');
@@ -42,6 +64,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (empty($locationName) || empty($address1) || empty($city) || empty($state) || empty($postalCode)) {
                 $error = 'Location Name, Address Line 1, City, State/Province, and Postal Code are required.';
             } elseif ($action === 'update' && $locationId) {
+                $oldStmt = $pdo->prepare('
+                    SELECT location_id, location_name, address_line1, address_line2, city, state_province, postal_code, country, phone_number, is_active
+                    FROM locations
+                    WHERE location_id = :id
+                    LIMIT 1
+                ');
+                $oldStmt->execute(['id' => $locationId]);
+                $oldLoc = $oldStmt->fetch(PDO::FETCH_ASSOC) ?: null;
+
                 $stmt = $pdo->prepare('
                     UPDATE locations 
                     SET location_name = :name,
@@ -67,6 +98,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'active'  => $isActive,
                     'id'      => $locationId
                 ]);
+
+                logAudit(
+                    $pdo,
+                    'location.updated',
+                    'location',
+                    $locationId,
+                    'Updated location "' . $locationName . '" (#' . $locationId . ')',
+                    $oldLoc,
+                    [
+                        'location_id'    => $locationId,
+                        'location_name'  => $locationName,
+                        'address_line1'  => $address1,
+                        'address_line2'  => $address2 !== '' ? $address2 : null,
+                        'city'           => $city,
+                        'state_province' => $state,
+                        'postal_code'    => $postalCode,
+                        'country'        => $country !== '' ? $country : 'USA',
+                        'phone_number'   => $phoneNumber !== '' ? $phoneNumber : null,
+                        'is_active'      => $isActive,
+                    ]
+                );
+
                 $success = 'Location updated successfully.';
             } else {
                 $stmt = $pdo->prepare('
@@ -84,6 +137,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'phone'   => $phoneNumber !== '' ? $phoneNumber : null,
                     'active'  => $isActive
                 ]);
+                $newLocationId = $pdo->lastInsertId();
+
+                logAudit(
+                    $pdo,
+                    'location.created',
+                    'location',
+                    $newLocationId,
+                    'Created location "' . $locationName . '" (#' . $newLocationId . ')',
+                    null,
+                    [
+                        'location_id'    => (int)$newLocationId,
+                        'location_name'  => $locationName,
+                        'address_line1'  => $address1,
+                        'address_line2'  => $address2 !== '' ? $address2 : null,
+                        'city'           => $city,
+                        'state_province' => $state,
+                        'postal_code'    => $postalCode,
+                        'country'        => $country !== '' ? $country : 'USA',
+                        'phone_number'   => $phoneNumber !== '' ? $phoneNumber : null,
+                        'is_active'      => $isActive,
+                    ]
+                );
+
                 $success = 'Location created successfully.';
             }
         }
