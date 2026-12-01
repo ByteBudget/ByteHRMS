@@ -653,7 +653,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 event_key VARCHAR(64) NOT NULL,
                 email_enabled TINYINT(1) NOT NULL DEFAULT 1,
                 updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-                PRIMARY KEY (pref_id),
                 UNIQUE KEY uq_user_alert_event (user_id, event_key),
                 KEY idx_user_alert_user (user_id),
                 CONSTRAINT fk_user_alert_pref_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
