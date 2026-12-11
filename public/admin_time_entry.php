@@ -9,8 +9,110 @@ if (!hasRole('admin') && !hasRole('manager')) {
     http_response_code(403);
     $pageTitle = 'Access Denied';
     require_once __DIR__ . '/../includes/header.php';
-    echo '<div class="container"><div class="alert-danger"><strong>Access Denied:</strong> You do not have permission to manage timesheets.</div></div>';
+    echo '<div class="alert-box alert-box--error"><strong>Access Denied:</strong> You do not have permission to manage timesheets.</div>';
     require_once __DIR__ . '/../includes/footer.php';
+    exit;
+}
+
+/**
+ * Neutralize spreadsheet formula prefixes (=, +, -, @) on exported CSV cells.
+ */
+function sanitizeTimeEntryCsvCell(string $value): string
+{
+    $trimmedStart = ltrim($value, " \t\r\n");
+    if ($trimmedStart !== '' && in_array($trimmedStart[0], ['=', '+', '-', '@'], true)) {
+        return "'" . $value;
+    }
+    return $value;
+}
+
+// Handle CSV Export before any HTML output
+if (($_GET['export'] ?? '') === 'csv') {
+    $exportStmt = $pdo->query('
+        SELECT tal.*, e.first_name, e.last_name, d.department_name
+        FROM time_attendance_logs tal
+        JOIN employees e ON tal.employee_id = e.employee_id
+        LEFT JOIN departments d ON e.department_id = d.department_id
+        ORDER BY tal.clock_in DESC
+    ');
+    $exportLogs = $exportStmt->fetchAll(PDO::FETCH_ASSOC);
+
+    if (function_exists('logAudit')) {
+        try {
+            logAudit(
+                $pdo,
+                'attendance.logs_exported',
+                'time_attendance_log',
+                null,
+                'Exported ' . count($exportLogs) . ' attendance log record(s) to CSV',
+                null,
+                [
+                    'format'    => 'csv',
+                    'row_count' => count($exportLogs),
+                ]
+            );
+        } catch (Throwable $auditEx) {
+            error_log('Audit log failed in attendance CSV export: ' . $auditEx->getMessage());
+        }
+    }
+
+    $filename = 'timesheet_logs_' . date('Y-m-d') . '.csv';
+    header('Content-Type: text/csv; charset=UTF-8');
+    header('Content-Disposition: attachment; filename="' . $filename . '"');
+    header('X-Content-Type-Options: nosniff');
+
+    $out = fopen('php://output', 'w');
+    fwrite($out, "\xEF\xBB\xBF");
+
+    fputcsv($out, [
+        'Log ID',
+        'Employee ID',
+        'Employee Name',
+        'Department',
+        'Clock In',
+        'Clock Out',
+        'Status',
+        'Break (Mins)',
+        'Hours Worked',
+        'Overtime Hours',
+    ]);
+
+    foreach ($exportLogs as $log) {
+        $empName = trim((string)($log['first_name'] ?? '') . ' ' . (string)($log['last_name'] ?? ''));
+        $deptName = !empty($log['department_name']) ? (string)$log['department_name'] : 'Unassigned';
+
+        $clockInTs = strtotime((string)($log['clock_in'] ?? ''));
+        $clockInStr = $clockInTs ? date('Y-m-d H:i:s', $clockInTs) : (string)($log['clock_in'] ?? '');
+
+        $statusLabel = (string)($log['log_status'] ?? 'clocked_out');
+        if (!empty($log['clock_out'])) {
+            $clockOutTs = strtotime((string)$log['clock_out']);
+            $clockOutStr = $clockOutTs ? date('Y-m-d H:i:s', $clockOutTs) : (string)$log['clock_out'];
+        } elseif ($statusLabel === 'on_break') {
+            $clockOutStr = 'On Break';
+        } else {
+            $clockOutStr = 'Active Punch';
+        }
+
+        $hoursWorkedStr = ($log['total_hours_worked'] !== null && $log['total_hours_worked'] !== '')
+            ? number_format((float)$log['total_hours_worked'], 2, '.', '')
+            : '';
+
+        fputcsv($out, [
+            (int)$log['log_id'],
+            (int)$log['employee_id'],
+            sanitizeTimeEntryCsvCell($empName),
+            sanitizeTimeEntryCsvCell($deptName),
+            $clockInStr,
+            sanitizeTimeEntryCsvCell($clockOutStr),
+            sanitizeTimeEntryCsvCell($statusLabel),
+            (int)($log['break_duration_minutes'] ?? 0),
+            $hoursWorkedStr,
+            number_format((float)($log['overtime_hours'] ?? 0), 2, '.', ''),
+        ]);
+    }
+
+    fclose($out);
     exit;
 }
 
@@ -174,26 +276,37 @@ $pageTitle = 'Manual Time Entry & Management';
 require_once __DIR__ . '/../includes/header.php';
 ?>
 
-<div class="widescreen-container" style="max-width: 1440px; margin: 0 auto; padding: 0 1.5rem;">
-    <div class="directory-header" style="margin-top: 1.5rem; margin-bottom: 1.5rem;">
-        <h2>Timesheet & Manual Time Entry</h2>
-        <p class="subtitle">Enter, adjust, or remove staff punch logs and overtime entries.</p>
+<div class="admin-page">
+    <div class="page-header">
+        <div>
+            <h2>Timesheet &amp; Manual Time Entry</h2>
+            <p class="page-subtitle">Enter, adjust, or remove staff punch logs and overtime entries.</p>
+        </div>
+        <div class="page-header-actions">
+            <a href="admin_time_entry.php?export=csv" class="btn btn--secondary btn--sm">Export CSV</a>
+        </div>
     </div>
 
-    <?php if ($error): ?><div class="alert-danger" style="margin-bottom: 1rem;"><?= htmlspecialchars($error) ?></div><?php endif; ?>
-    <?php if ($success): ?><div class="alert-success" style="margin-bottom: 1rem;"><?= htmlspecialchars($success) ?></div><?php endif; ?>
+    <?php if ($error): ?>
+        <div class="alert-box alert-box--error"><?= htmlspecialchars($error) ?></div>
+    <?php endif; ?>
+    <?php if ($success): ?>
+        <div class="alert-box alert-box--success"><?= htmlspecialchars($success) ?></div>
+    <?php endif; ?>
 
     <!-- Manual Entry Form Card -->
-    <div class="card" style="margin-bottom: 1.5rem;">
-        <h3 style="margin-top: 0; color: #2b6cb0; border-bottom: 2px solid #edf2f7; padding-bottom: 0.5rem;">Log Manual Time Entry</h3>
-        <form method="POST" action="admin_time_entry.php">
+    <div class="card section-gap">
+        <div class="card-head">
+            <h3>Log Manual Time Entry</h3>
+        </div>
+        <form method="POST" action="admin_time_entry.php" class="manual-entry-form">
             <?= csrfField() ?>
             <input type="hidden" name="action" value="create_manual_entry">
 
-            <div class="form-row" style="display: flex; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem;">
-                <div class="form-group" style="flex: 1.5; min-width: 240px;">
-                    <label for="employee_id">Employee *</label>
-                    <select id="employee_id" name="employee_id" required style="width: 100%; padding: 0.5rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+            <div class="manual-entry-grid">
+                <div class="field-group manual-entry-emp">
+                    <label for="employee_id" class="field-label">Employee *</label>
+                    <select id="employee_id" name="employee_id" required class="field-control">
                         <option value="">-- Select Employee --</option>
                         <?php foreach ($employees as $emp): ?>
                             <option value="<?= $emp['employee_id'] ?>">
@@ -203,35 +316,39 @@ require_once __DIR__ . '/../includes/header.php';
                     </select>
                 </div>
 
-                <div class="form-group" style="flex: 1; min-width: 200px;">
-                    <label for="clock_in">Clock In Date & Time *</label>
-                    <input type="datetime-local" id="clock_in" name="clock_in" required style="width: 100%; padding: 0.5rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+                <div class="field-group">
+                    <label for="clock_in" class="field-label">Clock In Date &amp; Time *</label>
+                    <input type="datetime-local" id="clock_in" name="clock_in" required class="field-control">
                 </div>
 
-                <div class="form-group" style="flex: 1; min-width: 200px;">
-                    <label for="clock_out">Clock Out Date & Time *</label>
-                    <input type="datetime-local" id="clock_out" name="clock_out" required style="width: 100%; padding: 0.5rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+                <div class="field-group">
+                    <label for="clock_out" class="field-label">Clock Out Date &amp; Time *</label>
+                    <input type="datetime-local" id="clock_out" name="clock_out" required class="field-control">
                 </div>
 
-                <div class="form-group" style="flex: 0.8; min-width: 150px;">
-                    <label for="break_duration_minutes">Unpaid Break (Mins)</label>
-                    <input type="number" id="break_duration_minutes" name="break_duration_minutes" value="30" min="0" style="width: 100%; padding: 0.5rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+                <div class="field-group manual-entry-break">
+                    <label for="break_duration_minutes" class="field-label">Unpaid Break (Mins)</label>
+                    <input type="number" id="break_duration_minutes" name="break_duration_minutes" value="30" min="0" class="field-control">
                 </div>
             </div>
 
-            <button type="submit" class="btn-submit" style="max-width: 220px;">Submit Timesheet Log</button>
+            <div class="form-submit-bar">
+                <button type="submit" class="btn">Submit Timesheet Log</button>
+            </div>
         </form>
     </div>
 
     <!-- Clear Employee Punch Logs Card -->
-    <div class="card" style="margin-bottom: 1.5rem; background: #fff5f5; border: 1px solid #feb2b2;">
-        <h3 style="margin-top: 0; color: #9b2c2c; border-bottom: 2px solid #fed7d7; padding-bottom: 0.5rem;">Wipe Employee Attendance Logs</h3>
-        <p style="font-size: 0.85rem; color: #742a2a; margin-bottom: 1rem;">Use this option to purge stuck, orphaned, or corrupted punch logs for a given employee.</p>
-        <form method="POST" action="admin_time_entry.php" onsubmit="return confirm('WARNING: Are you sure you want to permanently delete ALL attendance logs for this employee?');" style="display: flex; gap: 1rem; align-items: center; flex-wrap: wrap;">
+    <div class="card card--danger-zone section-gap">
+        <div class="card-head danger-zone-head">
+            <h3 class="danger-zone-title">Wipe Employee Attendance Logs</h3>
+        </div>
+        <p class="danger-zone-desc">Use this option to purge stuck, orphaned, or corrupted punch logs for a given employee.</p>
+        <form method="POST" action="admin_time_entry.php" class="purge-form" onsubmit="return confirm('WARNING: Are you sure you want to permanently delete ALL attendance logs for this employee?');">
             <?= csrfField() ?>
             <input type="hidden" name="action" value="clear_all_employee_hours">
-            
-            <select name="employee_id" required style="max-width: 300px; padding: 0.5rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+
+            <select name="employee_id" required class="field-control purge-select">
                 <option value="">-- Select Employee to Clear --</option>
                 <?php foreach ($employees as $emp): ?>
                     <option value="<?= $emp['employee_id'] ?>">
@@ -240,16 +357,18 @@ require_once __DIR__ . '/../includes/header.php';
                 <?php endforeach; ?>
             </select>
 
-            <button type="submit" class="btn-submit" style="background: #e53e3e; max-width: 220px;">Purge Employee Logs</button>
+            <button type="submit" class="btn btn--danger">Purge Employee Logs</button>
         </form>
     </div>
 
     <!-- Company Punch Audit Log Table -->
     <div class="card">
-        <h3 style="margin-top: 0; color: #2b6cb0; border-bottom: 2px solid #edf2f7; padding-bottom: 0.5rem;">Recent Master Timesheet Entries</h3>
+        <div class="card-head">
+            <h3>Recent Master Timesheet Entries</h3>
+        </div>
         <?php if (!empty($allLogs)): ?>
-            <div class="table-responsive">
-                <table class="table" style="width: 100%; font-size: 0.88rem;">
+            <div class="table-responsive mobile-card-table-wrap">
+                <table class="mobile-card-table">
                     <thead>
                         <tr>
                             <th>Log ID</th>
@@ -266,28 +385,34 @@ require_once __DIR__ . '/../includes/header.php';
                     <tbody>
                         <?php foreach ($allLogs as $log): ?>
                             <tr>
-                                <td>#<?= $log['log_id'] ?></td>
-                                <td><strong><?= htmlspecialchars($log['first_name'] . ' ' . $log['last_name']) ?></strong></td>
-                                <td><?= htmlspecialchars($log['department_name'] ?? 'Unassigned') ?></td>
-                                <td><?= date('M j, Y g:i A', strtotime($log['clock_in'])) ?></td>
-                                <td>
+                                <td data-label="Log ID">#<?= $log['log_id'] ?></td>
+                                <td data-label="Employee" class="mobile-card-primary">
+                                    <strong><?= htmlspecialchars($log['first_name'] . ' ' . $log['last_name']) ?></strong>
+                                </td>
+                                <td data-label="Department"><?= htmlspecialchars($log['department_name'] ?? 'Unassigned') ?></td>
+                                <td data-label="Clock In"><?= date('M j, Y g:i A', strtotime($log['clock_in'])) ?></td>
+                                <td data-label="Clock Out">
                                     <?php if ($log['clock_out']): ?>
                                         <?= date('M j, Y g:i A', strtotime($log['clock_out'])) ?>
                                     <?php elseif (($log['log_status'] ?? '') === 'on_break'): ?>
-                                        <span style="color:#dd6b20; font-weight:600;">On Break</span>
+                                        <span class="status-badge status-badge--warn">On Break</span>
                                     <?php else: ?>
-                                        <span style="color:#38a169; font-weight:600;">Active Punch</span>
+                                        <span class="log-active-label">Active Punch</span>
                                     <?php endif; ?>
                                 </td>
-                                <td><?= (int)($log['break_duration_minutes'] ?? 0) ?> mins</td>
-                                <td><?= $log['total_hours_worked'] !== null ? number_format($log['total_hours_worked'], 2) . ' hrs' : '-' ?></td>
-                                <td><?= ($log['overtime_hours'] > 0) ? '<span style="color:#e53e3e; font-weight:600;">' . number_format($log['overtime_hours'], 2) . ' hrs</span>' : '0.00' ?></td>
-                                <td>
-                                    <form method="POST" action="admin_time_entry.php" onsubmit="return confirm('Are you sure you want to delete log #<?= $log['log_id'] ?>?');">
+                                <td data-label="Break"><?= (int)($log['break_duration_minutes'] ?? 0) ?> mins</td>
+                                <td data-label="Hours Worked" class="mobile-card-accent">
+                                    <?= $log['total_hours_worked'] !== null ? '<strong>' . number_format($log['total_hours_worked'], 2) . ' hrs</strong>' : '<span class="log-dash">-</span>' ?>
+                                </td>
+                                <td data-label="Overtime">
+                                    <?= ($log['overtime_hours'] > 0) ? '<span class="ot-highlight">' . number_format($log['overtime_hours'], 2) . ' hrs</span>' : '<span class="log-dash">0.00</span>' ?>
+                                </td>
+                                <td data-label="Action" class="cell-actions">
+                                    <form method="POST" action="admin_time_entry.php" class="inline-form" onsubmit="return confirm('Are you sure you want to delete log #<?= $log['log_id'] ?>?');">
                                         <?= csrfField() ?>
                                         <input type="hidden" name="action" value="delete_entry">
                                         <input type="hidden" name="log_id" value="<?= $log['log_id'] ?>">
-                                        <button type="submit" style="background:none; border:none; color:#e53e3e; cursor:pointer; text-decoration:underline; font-size:0.8rem;">Delete Log</button>
+                                        <button type="submit" class="link-danger-btn">Delete Log</button>
                                     </form>
                                 </td>
                             </tr>
@@ -296,7 +421,7 @@ require_once __DIR__ . '/../includes/header.php';
                 </table>
             </div>
         <?php else: ?>
-            <p style="color: #a0aec0; padding: 1rem 0;">No attendance logs registered in system.</p>
+            <p class="empty-state">No attendance logs registered in system.</p>
         <?php endif; ?>
     </div>
 </div>

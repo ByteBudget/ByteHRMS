@@ -10,7 +10,7 @@ if (!$employeeId) {
     http_response_code(403);
     $pageTitle = 'Access Denied';
     require_once __DIR__ . '/../includes/header.php';
-    echo '<div class="container"><div class="alert-danger"><strong>Access Denied:</strong> No employee record associated with your account.</div></div>';
+    echo '<div class="alert-box alert-box--error"><strong>Access Denied:</strong> No employee record associated with your account.</div>';
     require_once __DIR__ . '/../includes/footer.php';
     exit;
 }
@@ -41,18 +41,18 @@ function calculateBusinessHours($startDate, $endDate, $schedule) {
 
     while ($current <= $last) {
         $dayName = date('l', $current);
-        
+
         if (!empty($schedule[$dayName]['is_open'])) {
             $open  = strtotime($schedule[$dayName]['open_time']);
             $close = strtotime($schedule[$dayName]['close_time']);
             $breakMins = (int)($schedule[$dayName]['break_duration'] ?? 0);
-            
+
             if ($close > $open) {
                 // Gross operating hours minus break duration
                 $grossHours = ($close - $open) / 3600;
                 $netHours   = $grossHours - ($breakMins / 60);
                 if ($netHours < 0) { $netHours = 0; }
-                
+
                 $totalHours += $netHours;
             }
         }
@@ -152,48 +152,58 @@ $pageTitle = 'Request Time Off';
 require_once __DIR__ . '/../includes/header.php';
 ?>
 
-<div class="container">
-    <div class="directory-header" style="margin-top: 1.5rem; margin-bottom: 1.5rem;">
+<div class="leave-page">
+    <div class="page-header">
         <div>
             <h2>Request Time Off</h2>
-            <p class="subtitle">Submit time-off requests with automated net working hours calculation.</p>
+            <p class="page-subtitle">Submit time-off requests with automated net working hours calculation.</p>
         </div>
     </div>
 
-    <?php if ($error): ?><div class="alert-danger" style="margin-bottom: 1rem;"><?= htmlspecialchars($error) ?></div><?php endif; ?>
-    <?php if ($success): ?><div class="alert-success" style="margin-bottom: 1rem;"><?= htmlspecialchars($success) ?></div><?php endif; ?>
+    <?php if ($error): ?>
+        <div class="alert-box alert-box--error"><?= htmlspecialchars($error) ?></div>
+    <?php endif; ?>
+    <?php if ($success): ?>
+        <div class="alert-box alert-box--success"><?= htmlspecialchars($success) ?></div>
+    <?php endif; ?>
 
     <!-- Balances View -->
-    <div class="card" style="margin-bottom: 1.5rem;">
-        <h3 style="margin-top: 0; color: #2b6cb0;">My Balances (<?= $currentYear ?>)</h3>
-        <div style="display: flex; gap: 1rem; flex-wrap: wrap;">
-            <?php if (!empty($balances)): ?>
-                <?php foreach ($balances as $b): 
+    <div class="card">
+        <div class="card-head">
+            <h3>My Balances (<?= $currentYear ?>)</h3>
+        </div>
+        <?php if (!empty($balances)): ?>
+            <div class="leave-balance-grid">
+                <?php foreach ($balances as $b):
                     $rem = ($b['total_allocated'] + $b['carryover_hours']) - $b['used_hours'];
                 ?>
-                    <div style="background: #f7fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 1rem; flex: 1; min-width: 180px;">
-                        <small style="color: #718096; font-weight: 600; text-transform: uppercase;"><?= htmlspecialchars($b['type_name']) ?></small>
-                        <div style="font-size: 1.5rem; font-weight: 700; color: #2b6cb0; margin-top: 0.25rem;">
-                            <?= number_format($rem, 1) ?> <span style="font-size: 0.9rem; color: #4a5568;">hrs left</span>
+                    <div class="leave-balance-tile">
+                        <span class="leave-balance-cat"><?= htmlspecialchars($b['type_name']) ?></span>
+                        <div class="leave-balance-num">
+                            <?= number_format($rem, 1) ?>
+                            <span class="leave-balance-unit">hrs left</span>
                         </div>
-                        <small style="color: #a0aec0;"><?= number_format($b['total_allocated'], 1) ?> allocated</small>
+                        <span class="leave-balance-sub"><?= number_format($b['total_allocated'], 1) ?> allocated</span>
                     </div>
                 <?php endforeach; ?>
-            <?php else: ?>
-                <p style="color: #a0aec0;">No balance records allocated for this fiscal year.</p>
-            <?php endif; ?>
-        </div>
+            </div>
+        <?php else: ?>
+            <p class="empty-state">No balance records allocated for this fiscal year.</p>
+        <?php endif; ?>
     </div>
 
-    <div style="display: flex; gap: 1.5rem; align-items: flex-start;">
+    <div class="leave-request-layout">
         <!-- Request Form -->
-        <div class="card" style="flex: 1;">
-            <h3 style="margin-top: 0; color: #2b6cb0;">Submit New Request</h3>
-            <form method="POST" action="request_leave.php">
+        <div class="card">
+            <div class="card-head">
+                <h3>Submit New Request</h3>
+            </div>
+            <form method="POST" action="request_leave.php" class="leave-form-stack">
                 <?= csrfField() ?>
-                <div class="form-group">
-                    <label for="leave_type_id">Time Off Type *</label>
-                    <select id="leave_type_id" name="leave_type_id" required style="width: 100%; padding: 0.5rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+
+                <div class="field-group">
+                    <label for="leave_type_id" class="field-label">Time Off Type *</label>
+                    <select id="leave_type_id" name="leave_type_id" required class="field-control">
                         <option value="">-- Select Type --</option>
                         <?php foreach ($leaveTypes as $lt): ?>
                             <option value="<?= $lt['leave_type_id'] ?>"><?= htmlspecialchars($lt['type_name']) ?> <?= $lt['is_paid'] ? '(Paid)' : '(Unpaid)' ?></option>
@@ -201,38 +211,40 @@ require_once __DIR__ . '/../includes/header.php';
                     </select>
                 </div>
 
-                <div class="form-row" style="display: flex; gap: 1rem; margin-bottom: 1rem;">
-                    <div class="form-group" style="flex: 1;">
-                        <label for="start_date">Start Date *</label>
-                        <input type="date" id="start_date" name="start_date" required min="<?= date('Y-m-d') ?>" onchange="calculateHoursPreview()" style="width: 100%; padding: 0.5rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+                <div class="leave-date-row">
+                    <div class="field-group">
+                        <label for="start_date" class="field-label">Start Date *</label>
+                        <input type="date" id="start_date" name="start_date" required min="<?= date('Y-m-d') ?>" onchange="calculateHoursPreview()" class="field-control">
                     </div>
-                    <div class="form-group" style="flex: 1;">
-                        <label for="end_date">End Date *</label>
-                        <input type="date" id="end_date" name="end_date" required min="<?= date('Y-m-d') ?>" onchange="calculateHoursPreview()" style="width: 100%; padding: 0.5rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+                    <div class="field-group">
+                        <label for="end_date" class="field-label">End Date *</label>
+                        <input type="date" id="end_date" name="end_date" required min="<?= date('Y-m-d') ?>" onchange="calculateHoursPreview()" class="field-control">
                     </div>
                 </div>
 
                 <!-- Calculated Hours Output Preview -->
-                <div style="background: #ebf8ff; border: 1px solid #bee3f8; border-radius: 6px; padding: 0.75rem; margin-bottom: 1rem; text-align: center;">
-                    <span style="font-size: 0.85rem; color: #2b6cb0; font-weight: 600;">Calculated Working Hours:</span>
-                    <div id="hours_preview" style="font-size: 1.4rem; font-weight: 700; color: #2b6cb0;">0.0 hrs</div>
-                    <small style="color: #4a5568;">Computed automatically minus standard unpaid lunch breaks.</small>
+                <div class="hours-preview-box">
+                    <span class="hours-preview-label">Calculated Working Hours</span>
+                    <div id="hours_preview" class="hours-preview-value">0.0 hrs</div>
+                    <p class="hours-preview-note">Computed automatically minus standard unpaid lunch breaks.</p>
                 </div>
 
-                <div class="form-group">
-                    <label for="reason">Reason / Notes</label>
-                    <textarea id="reason" name="reason" rows="3" placeholder="Optional notes for your manager..." style="width: 100%; padding: 0.5rem; border: 1px solid #cbd5e0; border-radius: 4px;"></textarea>
+                <div class="field-group">
+                    <label for="reason" class="field-label">Reason / Notes</label>
+                    <textarea id="reason" name="reason" rows="3" placeholder="Optional notes for your manager..." class="field-control field-textarea"></textarea>
                 </div>
 
-                <button type="submit" class="btn-submit" style="width: 100%; margin-top: 1rem;">Submit Request</button>
+                <button type="submit" class="btn btn--full">Submit Request</button>
             </form>
         </div>
 
         <!-- Request History Table -->
-        <div class="card" style="flex: 2;">
-            <h3 style="margin-top: 0; color: #2b6cb0;">My Request History</h3>
-            <div class="table-responsive">
-                <table class="table">
+        <div class="card">
+            <div class="card-head">
+                <h3>My Request History</h3>
+            </div>
+            <div class="table-responsive mobile-card-table-wrap">
+                <table class="mobile-card-table">
                     <thead>
                         <tr>
                             <th>Category</th>
@@ -243,25 +255,31 @@ require_once __DIR__ . '/../includes/header.php';
                     </thead>
                     <tbody>
                         <?php if (!empty($myRequests)): ?>
-                            <?php foreach ($myRequests as $r): ?>
+                            <?php foreach ($myRequests as $r):
+                                $statusTone = 'status-badge--warn';
+                                $statusLabel = 'Pending';
+                                if ($r['status'] === 'approved') {
+                                    $statusTone = 'status-badge--info';
+                                    $statusLabel = 'Approved';
+                                } elseif ($r['status'] === 'rejected') {
+                                    $statusTone = 'status-badge--urgent';
+                                    $statusLabel = 'Denied';
+                                }
+                            ?>
                                 <tr>
-                                    <td><strong><?= htmlspecialchars($r['type_name']) ?></strong></td>
-                                    <td><?= date('M j, Y', strtotime($r['start_date'])) ?> – <?= date('M j, Y', strtotime($r['end_date'])) ?></td>
-                                    <td><?= number_format($r['total_hours'], 1) ?> hrs</td>
-                                    <td>
-                                        <?php if ($r['status'] === 'approved'): ?>
-                                            <span class="badge badge-active">Approved</span>
-                                        <?php elseif ($r['status'] === 'rejected'): ?>
-                                            <span class="badge badge-admin">Denied</span>
-                                        <?php else: ?>
-                                            <span class="badge badge-manager" style="background: #feebc8; color: #9c4221;">Pending</span>
-                                        <?php endif; ?>
+                                    <td data-label="Category" class="mobile-card-primary">
+                                        <strong><?= htmlspecialchars($r['type_name']) ?></strong>
+                                    </td>
+                                    <td data-label="Dates"><?= date('M j, Y', strtotime($r['start_date'])) ?> &ndash; <?= date('M j, Y', strtotime($r['end_date'])) ?></td>
+                                    <td data-label="Hours" class="mobile-card-accent"><strong><?= number_format($r['total_hours'], 1) ?> hrs</strong></td>
+                                    <td data-label="Status">
+                                        <span class="status-badge <?= $statusTone ?>"><?= $statusLabel ?></span>
                                     </td>
                                 </tr>
                             <?php endforeach; ?>
                         <?php else: ?>
                             <tr>
-                                <td colspan="4" style="text-align: center; color: #a0aec0;">No previous time off requests found.</td>
+                                <td colspan="4" class="empty-state">No previous time off requests found.</td>
                             </tr>
                         <?php endif; ?>
                     </tbody>
@@ -312,7 +330,7 @@ function calculateHoursPreview() {
                 let grossMins = closeMinutes - openMinutes;
                 let netMins   = grossMins - breakMins;
                 if (netMins < 0) netMins = 0;
-                
+
                 totalHours += netMins / 60;
             }
         }

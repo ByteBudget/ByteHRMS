@@ -49,7 +49,7 @@ return array (
   ),
   'Saturday' => 
   array (
-    'is_open' => true,
+    'is_open' => false,
     'open_time' => '08:30',
     'close_time' => '15:00',
     'break_duration' => 60,

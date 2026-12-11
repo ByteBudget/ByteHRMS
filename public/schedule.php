@@ -1,27 +1,152 @@
 <?php
-// public/schedule.php - Shift Roster & Bulk Date Range Scheduling
+// public/schedule.php - Shift Roster & Flexible Date / Range Scheduling
 require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../includes/email_queue.php';
+require_once __DIR__ . '/../includes/holidays.php';
 
 requireLogin();
 
 $error   = '';
 $success = '';
 
-// Permission Check (Admin or Manager)
+// Permission Checks
 $canManageSchedule = hasRole('admin') || hasRole('manager');
+$canExportSchedule = $canManageSchedule || hasRole('hr_specialist');
 
-// Calculate Week Navigation Date Range (Monday to Sunday)
-$weekOffset = filter_input(INPUT_GET, 'week', FILTER_VALIDATE_INT) ?? 0;
+// Calculate Week Navigation Date Range (Monday to Sunday), clamped to a safe range
+$rawWeekOffset = filter_input(INPUT_GET, 'week', FILTER_VALIDATE_INT);
+$weekOffset    = ($rawWeekOffset !== false && $rawWeekOffset !== null)
+    ? max(-104, min(104, $rawWeekOffset))
+    : 0;
+
 $startDateObj = new DateTime('monday this week');
 if ($weekOffset !== 0) {
-    $startDateObj->modify("{$weekOffset} week");
+    $modifier = ($weekOffset > 0 ? '+' : '') . $weekOffset . ' week';
+    $startDateObj->modify($modifier);
 }
 $mondayDate = $startDateObj->format('Y-m-d');
 $endDateObj = clone $startDateObj;
 $endDateObj->modify('+6 days');
 $sundayDate = $endDateObj->format('Y-m-d');
 
-// Handle Schedule Actions (Create Range, Delete Shift, or Email Week Schedules)
+/**
+ * Neutralize spreadsheet formula prefixes (=, +, -, @, tab, CR) on exported CSV cells.
+ */
+function sanitizeScheduleCsvCell(string $value): string
+{
+    $trimmedStart = ltrim($value, " \t\r\n");
+    if ($trimmedStart !== '' && in_array($trimmedStart[0], ['=', '+', '-', '@'], true)) {
+        return "'" . $value;
+    }
+    return $value;
+}
+
+// Handle CSV Roster Export before any HTML output
+if (($_GET['export'] ?? '') === 'csv') {
+    if (!$canExportSchedule) {
+        http_response_code(403);
+        exit('Access denied.');
+    }
+
+    $exportStmt = $pdo->prepare('
+        SELECT
+            sa.shift_id,
+            sa.shift_date,
+            sa.start_time,
+            sa.end_time,
+            sa.location,
+            e.employee_id,
+            e.first_name,
+            e.last_name,
+            d.department_name
+        FROM shift_assignments sa
+        JOIN employees e ON sa.employee_id = e.employee_id
+        LEFT JOIN departments d ON e.department_id = d.department_id
+        WHERE sa.shift_date BETWEEN :monday AND :sunday
+        ORDER BY sa.shift_date ASC, sa.start_time ASC, e.last_name ASC, e.first_name ASC
+    ');
+    $exportStmt->execute([
+        'monday' => $mondayDate,
+        'sunday' => $sundayDate,
+    ]);
+    $exportRows = $exportStmt->fetchAll(PDO::FETCH_ASSOC);
+
+    if (function_exists('logAudit')) {
+        try {
+            logAudit(
+                $pdo,
+                'schedule.exported',
+                'schedule',
+                null,
+                'Exported shift roster CSV (' . $mondayDate . ' to ' . $sundayDate . ', ' . count($exportRows) . ' shift(s))',
+                null,
+                [
+                    'format'      => 'csv',
+                    'week_start'  => $mondayDate,
+                    'week_end'    => $sundayDate,
+                    'row_count'   => count($exportRows),
+                ]
+            );
+        } catch (Throwable $auditEx) {
+            error_log('Audit log failed in schedule CSV export: ' . $auditEx->getMessage());
+        }
+    }
+
+    $filename = sprintf('shift_roster_%s_to_%s.csv', $mondayDate, $sundayDate);
+    header('Content-Type: text/csv; charset=UTF-8');
+    header('Content-Disposition: attachment; filename="' . $filename . '"');
+    header('X-Content-Type-Options: nosniff');
+
+    $out = fopen('php://output', 'w');
+    fwrite($out, "\xEF\xBB\xBF");
+
+    fputcsv($out, [
+        'Shift ID',
+        'Date',
+        'Day of Week',
+        'Employee ID',
+        'Employee Name',
+        'Department',
+        'Start Time',
+        'End Time',
+        'Location',
+    ]);
+
+    foreach ($exportRows as $r) {
+        $shiftDateStr = (string)$r['shift_date'];
+        $dayTs        = strtotime($shiftDateStr);
+        $startTs      = strtotime((string)$r['start_time']);
+        $endTs        = strtotime((string)$r['end_time']);
+        $fullName     = trim((string)$r['first_name'] . ' ' . (string)$r['last_name']);
+        $deptName     = !empty($r['department_name']) ? (string)$r['department_name'] : 'Unassigned';
+        $locName      = !empty($r['location']) ? (string)$r['location'] : 'Main Office';
+
+        fputcsv($out, [
+            (int)$r['shift_id'],
+            $shiftDateStr,
+            $dayTs ? date('l', $dayTs) : '',
+            (int)$r['employee_id'],
+            sanitizeScheduleCsvCell($fullName),
+            sanitizeScheduleCsvCell($deptName),
+            $startTs ? date('g:i A', $startTs) : (string)$r['start_time'],
+            $endTs ? date('g:i A', $endTs) : (string)$r['end_time'],
+            sanitizeScheduleCsvCell($locName),
+        ]);
+    }
+
+    fclose($out);
+    exit;
+}
+
+$allowedScheduleModes = ['single_day', 'date_range', 'range_days'];
+$activeScheduleMode   = $_POST['schedule_mode'] ?? 'range_days';
+if (!in_array($activeScheduleMode, $allowedScheduleModes, true)) {
+    $activeScheduleMode = 'range_days';
+}
+
+$employeeIds = [];
+
+// Handle Schedule Actions (Create Shifts, Delete Shift, or Email Week Schedules)
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $canManageSchedule) {
     verifyCsrf();
 
@@ -42,7 +167,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $canManageSchedule) {
             $stmt = $pdo->prepare('DELETE FROM shift_assignments WHERE shift_id = :id');
             $stmt->execute(['id' => $shiftId]);
 
-            if ($deletedShift && $stmt->rowCount() > 0) {
+            if ($deletedShift && $stmt->rowCount() > 0 && function_exists('logAudit')) {
                 logAudit(
                     $pdo,
                     'schedule.shift_deleted',
@@ -55,113 +180,160 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $canManageSchedule) {
             }
 
             $success = 'Shift assignment removed successfully.';
-        } catch (Exception $e) {
+        } catch (Throwable $e) {
+            error_log('Delete shift error: ' . $e->getMessage());
             $error = 'Failed to delete shift: ' . $e->getMessage();
         }
     } elseif ($action === 'email_week_schedules') {
-        $stmt = $pdo->prepare('
-            SELECT
-                sa.employee_id,
-                sa.shift_date,
-                sa.start_time,
-                sa.end_time,
-                sa.location,
-                st.template_name,
-                e.first_name,
-                e.last_name,
-                COALESCE(NULLIF(TRIM(e.work_email), ""), NULLIF(TRIM(u.email), "")) AS target_email
-            FROM shift_assignments sa
-            JOIN employees e ON sa.employee_id = e.employee_id
-            LEFT JOIN users u ON e.user_id = u.user_id
-            LEFT JOIN shift_templates st ON sa.shift_template_id = st.shift_template_id
-            WHERE e.employment_status = "active"
-              AND sa.shift_date BETWEEN :monday AND :sunday
-            ORDER BY e.employee_id ASC, sa.shift_date ASC, sa.start_time ASC
-        ');
-        $stmt->execute([
-            'monday' => $mondayDate,
-            'sunday' => $sundayDate,
-        ]);
-        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
-
-        $byEmployee = [];
-        foreach ($rows as $r) {
-            $empId = (int)$r['employee_id'];
-            if (!isset($byEmployee[$empId])) {
-                $byEmployee[$empId] = [
-                    'first_name' => $r['first_name'],
-                    'last_name'  => $r['last_name'],
-                    'email'      => $r['target_email'],
-                    'shifts'     => [],
-                ];
-            }
-            $byEmployee[$empId]['shifts'][] = $r;
-        }
-
-        $queuedCount   = 0;
-        $skippedNoMail = 0;
-        $weekLabel     = date('M j, Y', strtotime($mondayDate)) . ' – ' . date('M j, Y', strtotime($sundayDate));
-
-        foreach ($byEmployee as $empId => $empData) {
-            $rcptEmail = trim((string)($empData['email'] ?? ''));
-            if ($rcptEmail === '' || !filter_var($rcptEmail, FILTER_VALIDATE_EMAIL)) {
-                $skippedNoMail++;
-                continue;
+        try {
+            if (!function_exists('enqueueEmail')) {
+                throw new RuntimeException('enqueueEmail() is not available.');
             }
 
-            $lines = [];
-            foreach ($empData['shifts'] as $s) {
-                $dayStr   = date('l, M j', strtotime($s['shift_date']));
-                $timeStr  = date('g:i A', strtotime($s['start_time'])) . ' – ' . date('g:i A', strtotime($s['end_time']));
-                $shiftLbl = $s['template_name'] ?? 'Work Shift';
-                $locStr   = $s['location'] ?? 'Main Office';
-                $lines[]  = "- {$dayStr}: {$timeStr} ({$shiftLbl} @ {$locStr})";
+            $stmt = $pdo->prepare("
+                SELECT
+                    sa.employee_id,
+                    sa.shift_date,
+                    sa.start_time,
+                    sa.end_time,
+                    sa.location,
+                    e.first_name,
+                    e.last_name,
+                    COALESCE(NULLIF(TRIM(e.work_email), ''), NULLIF(TRIM(u.email), '')) AS target_email
+                FROM shift_assignments sa
+                JOIN employees e ON sa.employee_id = e.employee_id
+                LEFT JOIN users u ON e.user_id = u.user_id
+                WHERE e.employment_status = :status
+                  AND sa.shift_date BETWEEN :monday AND :sunday
+                ORDER BY e.employee_id ASC, sa.shift_date ASC, sa.start_time ASC
+            ");
+            $stmt->execute([
+                'status' => 'active',
+                'monday' => $mondayDate,
+                'sunday' => $sundayDate,
+            ]);
+            $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+            $byEmployee = [];
+            foreach ($rows as $r) {
+                $empId = (int)$r['employee_id'];
+                if (!isset($byEmployee[$empId])) {
+                    $byEmployee[$empId] = [
+                        'first_name' => (string)($r['first_name'] ?? ''),
+                        'last_name'  => (string)($r['last_name'] ?? ''),
+                        'email'      => (string)($r['target_email'] ?? ''),
+                        'shifts'     => [],
+                    ];
+                }
+                $byEmployee[$empId]['shifts'][] = $r;
             }
 
-            $fullName = trim((string)$empData['first_name'] . ' ' . (string)$empData['last_name']);
-            $bodyText = "Hi {$empData['first_name']},\n\n"
-                      . "Here are your scheduled shifts for {$weekLabel}:\n\n"
-                      . implode("\n", $lines) . "\n\n"
-                      . "Please check your dashboard for any updates.\n";
+            $queuedCount   = 0;
+            $skippedNoMail = 0;
+            $weekLabel     = date('M j, Y', strtotime($mondayDate)) . ' – ' . date('M j, Y', strtotime($sundayDate));
 
-            if (enqueueEmail($pdo, $rcptEmail, "Your Work Schedule ({$weekLabel})", $bodyText, $fullName !== '' ? $fullName : null) !== false) {
-                $queuedCount++;
+            foreach ($byEmployee as $empData) {
+                $rcptEmail = trim($empData['email']);
+                if ($rcptEmail === '' || !filter_var($rcptEmail, FILTER_VALIDATE_EMAIL)) {
+                    $skippedNoMail++;
+                    continue;
+                }
+
+                $lines = [];
+                foreach ($empData['shifts'] as $s) {
+                    $dayTs   = strtotime((string)$s['shift_date']);
+                    $startTs = strtotime((string)$s['start_time']);
+                    $endTs   = strtotime((string)$s['end_time']);
+                    $dayStr  = $dayTs ? date('l, M j', $dayTs) : (string)$s['shift_date'];
+                    $timeStr = ($startTs ? date('g:i A', $startTs) : (string)$s['start_time'])
+                             . ' – '
+                             . ($endTs ? date('g:i A', $endTs) : (string)$s['end_time']);
+                    $locStr  = !empty($s['location']) ? (string)$s['location'] : 'Main Office';
+                    $lines[] = "- {$dayStr}: {$timeStr} ({$locStr})";
+                }
+
+                $firstName = trim($empData['first_name']) !== '' ? trim($empData['first_name']) : 'Team Member';
+                $fullName  = trim($empData['first_name'] . ' ' . $empData['last_name']);
+                $subject   = "Your Work Schedule ({$weekLabel})";
+                $bodyText  = "Hi {$firstName},\n\n"
+                           . "Here are your scheduled shifts for {$weekLabel}:\n\n"
+                           . implode("\n", $lines) . "\n\n"
+                           . "Please check your dashboard for any updates.\n";
+
+                $queueId = enqueueEmail(
+                    $pdo,
+                    $rcptEmail,
+                    $subject,
+                    $bodyText,
+                    $fullName !== '' ? $fullName : null
+                );
+
+                if ($queueId !== false && $queueId !== null) {
+                    $queuedCount++;
+                }
             }
-        }
 
-        if ($queuedCount > 0) {
-            logAudit(
-                $pdo,
-                'schedule.emailed',
-                'schedule',
-                null,
-                'Queued weekly schedules (' . $mondayDate . ' to ' . $sundayDate . ') for ' . $queuedCount . ' employee(s)',
-                null,
-                [
-                    'week_start'       => $mondayDate,
-                    'week_end'         => $sundayDate,
-                    'queued_count'     => $queuedCount,
-                    'skipped_no_email' => $skippedNoMail,
-                ]
-            );
+            if ($queuedCount > 0) {
+                if (function_exists('logAudit')) {
+                    try {
+                        logAudit(
+                            $pdo,
+                            'schedule.emailed',
+                            'schedule',
+                            null,
+                            'Queued weekly schedules (' . $mondayDate . ' to ' . $sundayDate . ') for ' . $queuedCount . ' employee(s)',
+                            null,
+                            [
+                                'week_start'       => $mondayDate,
+                                'week_end'         => $sundayDate,
+                                'queued_count'     => $queuedCount,
+                                'skipped_no_email' => $skippedNoMail,
+                            ]
+                        );
+                    } catch (Throwable $auditEx) {
+                        error_log('Audit log failed in email_week_schedules: ' . $auditEx->getMessage());
+                    }
+                }
 
-            $success = 'Queued schedules for ' . date('M j', strtotime($mondayDate)) . '–' . date('M j', strtotime($sundayDate)) . " for {$queuedCount} employee(s).";
-            if ($skippedNoMail > 0) {
-                $success .= " Skipped {$skippedNoMail} employee(s) with no email on file.";
+                $success = 'Queued schedules for ' . date('M j', strtotime($mondayDate)) . '–' . date('M j', strtotime($sundayDate)) . " for {$queuedCount} employee(s).";
+                if ($skippedNoMail > 0) {
+                    $success .= " Skipped {$skippedNoMail} employee(s) with no email on file.";
+                }
+            } else {
+                $error = 'No scheduled employees with valid email addresses found for this week.';
             }
-        } else {
-            $error = 'No scheduled employees with valid email addresses found for this week.';
+        } catch (Throwable $e) {
+            error_log('Email week schedules error: ' . $e->getMessage());
+            $error = 'Failed to queue weekly schedules: ' . $e->getMessage();
         }
     } elseif ($action === 'create_schedule_range') {
         $rawEmpIds   = $_POST['employee_ids'] ?? [];
         $employeeIds = array_values(array_unique(array_filter(array_map('intval', (array)$rawEmpIds))));
-        $workingDays = array_map('intval', (array)($_POST['working_days'] ?? []));
+        $workingDays = array_values(array_unique(array_filter(
+            array_map('intval', (array)($_POST['working_days'] ?? [])),
+            static fn(int $d): bool => $d >= 1 && $d <= 7
+        )));
 
         $shiftTemplateId = !empty($_POST['shift_template_id']) ? (int)$_POST['shift_template_id'] : null;
-        $startDateStr    = $_POST['start_date'] ?? '';
-        $endDateStr      = $_POST['end_date'] ?? '';
-        $startTimeStr    = $_POST['start_time'] ?? '';
-        $endTimeStr      = $_POST['end_time'] ?? '';
+        $singleDateStr   = trim((string)($_POST['single_date'] ?? ''));
+        $startDateStr    = trim((string)($_POST['start_date'] ?? ''));
+        $endDateStr      = trim((string)($_POST['end_date'] ?? ''));
+        $startTimeStr    = trim((string)($_POST['start_time'] ?? ''));
+        $endTimeStr      = trim((string)($_POST['end_time'] ?? ''));
+
+        if ($activeScheduleMode === 'single_day') {
+            $effectiveStartStr = $singleDateStr;
+            $effectiveEndStr   = $singleDateStr;
+            $filterByDayOfWeek = false;
+        } elseif ($activeScheduleMode === 'date_range') {
+            $effectiveStartStr = $startDateStr;
+            $effectiveEndStr   = $endDateStr;
+            $filterByDayOfWeek = false;
+        } else {
+            $effectiveStartStr = $startDateStr;
+            $effectiveEndStr   = $endDateStr;
+            $filterByDayOfWeek = true;
+        }
 
         $selectedLocation = trim($_POST['location_select'] ?? '');
         $customLocation   = trim($_POST['custom_location'] ?? '');
@@ -170,15 +342,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $canManageSchedule) {
             $location = 'Main Office';
         }
 
-        if (empty($employeeIds) || empty($startDateStr) || empty($endDateStr) || empty($startTimeStr) || empty($endTimeStr)) {
-            $error = 'Please select at least one employee, start/end dates, and start/end times.';
-        } elseif (empty($workingDays)) {
-            $error = 'Please keep at least one working day selected.';
-        } elseif (strtotime($endDateStr) < strtotime($startDateStr)) {
+        if (empty($employeeIds) || empty($effectiveStartStr) || empty($effectiveEndStr) || empty($startTimeStr) || empty($endTimeStr)) {
+            $error = $activeScheduleMode === 'single_day'
+                ? 'Please select at least one employee, a date, and start/end times.'
+                : 'Please select at least one employee, start/end dates, and start/end times.';
+        } elseif ($filterByDayOfWeek && empty($workingDays)) {
+            $error = 'Please select at least one day of the week.';
+        } elseif (strtotime($effectiveEndStr) < strtotime($effectiveStartStr)) {
             $error = 'End date cannot be earlier than start date.';
         } else {
             try {
                 $pdo->beginTransaction();
+
+                $empLocStmt = $pdo->prepare('SELECT location_id FROM employees WHERE employee_id = :employee_id LIMIT 1');
 
                 $checkShiftStmt = $pdo->prepare('
                     SELECT 1 FROM shift_assignments
@@ -186,13 +362,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $canManageSchedule) {
                     LIMIT 1
                 ');
 
-                $checkLeaveStmt = $pdo->prepare('
+                $checkLeaveStmt = $pdo->prepare("
                     SELECT 1 FROM leave_requests
                     WHERE employee_id = :employee_id
-                      AND status = "approved"
+                      AND status = 'approved'
                       AND :shift_date BETWEEN start_date AND end_date
                     LIMIT 1
-                ');
+                ");
 
                 $insertStmt = $pdo->prepare('
                     INSERT INTO shift_assignments (employee_id, shift_template_id, shift_date, start_time, end_time, location)
@@ -203,19 +379,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $canManageSchedule) {
                 $endTimeSql   = $endTimeStr . ':00';
 
                 $insertedCount   = 0;
+                $skippedHoliday  = 0;
                 $skippedLeave    = 0;
                 $skippedExisting = 0;
+                $holidayNamesHit = [];
 
                 foreach ($employeeIds as $empId) {
-                    $currentCur = new DateTime($startDateStr);
-                    $endCur     = new DateTime($endDateStr);
+                    $empLocStmt->execute(['employee_id' => $empId]);
+                    $empLocVal   = $empLocStmt->fetchColumn();
+                    $empLocId    = ($empLocVal !== false && $empLocVal !== null) ? (int)$empLocVal : null;
+
+                    $currentCur = new DateTime($effectiveStartStr);
+                    $endCur     = new DateTime($effectiveEndStr);
                     $endCur->modify('+1 day');
 
                     while ($currentCur < $endCur) {
                         $isoDayOfWeek = (int)$currentCur->format('N'); // 1 (Mon) .. 7 (Sun)
 
-                        if (in_array($isoDayOfWeek, $workingDays, true)) {
+                        if (!$filterByDayOfWeek || in_array($isoDayOfWeek, $workingDays, true)) {
                             $dateFormatted = $currentCur->format('Y-m-d');
+
+                            // Block scheduling on company holidays (company-wide or employee location)
+                            $holidayConflict = findCompanyHolidayConflict($pdo, $dateFormatted, $dateFormatted, $empLocId);
+                            if ($holidayConflict !== null) {
+                                $skippedHoliday++;
+                                $holidayNamesHit[(string)$holidayConflict['holiday_name']] = true;
+                                $currentCur->modify('+1 day');
+                                continue;
+                            }
 
                             // Skip if employee has approved time off on this date
                             $checkLeaveStmt->execute([
@@ -258,40 +449,58 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $canManageSchedule) {
                 $empCount = count($employeeIds);
 
                 $rangePayload = [
+                    'schedule_mode'     => $activeScheduleMode,
                     'employee_ids'      => $employeeIds,
                     'shift_template_id' => $shiftTemplateId,
-                    'start_date'        => $startDateStr,
-                    'end_date'          => $endDateStr,
-                    'working_days'      => array_values($workingDays),
+                    'start_date'        => $effectiveStartStr,
+                    'end_date'          => $effectiveEndStr,
+                    'working_days'      => $filterByDayOfWeek ? $workingDays : [1, 2, 3, 4, 5, 6, 7],
                     'start_time'        => $startTimeSql,
                     'end_time'          => $endTimeSql,
                     'location'          => $location,
                     'inserted_count'    => $insertedCount,
+                    'skipped_holiday'   => $skippedHoliday,
                     'skipped_leave'     => $skippedLeave,
                     'skipped_existing'  => $skippedExisting,
                 ];
 
-                logAudit(
-                    $pdo,
-                    'schedule.range_created',
-                    'schedule',
-                    null,
-                    'Scheduled ' . $insertedCount . ' shift(s) across ' . $empCount . ' employee(s) (' . $startDateStr . ' to ' . $endDateStr . ')',
-                    null,
-                    $rangePayload
-                );
+                if (function_exists('logAudit')) {
+                    logAudit(
+                        $pdo,
+                        'schedule.range_created',
+                        'schedule',
+                        null,
+                        'Scheduled ' . $insertedCount . ' shift(s) across ' . $empCount . ' employee(s) (' . $effectiveStartStr . ' to ' . $effectiveEndStr . ')',
+                        null,
+                        $rangePayload
+                    );
+                }
 
-                $success = "Scheduled {$insertedCount} shift(s) across {$empCount} employee(s).";
-                if ($skippedLeave > 0) {
-                    $success .= " Skipped {$skippedLeave} day(s) due to approved time off.";
+                if ($insertedCount === 0 && $skippedHoliday > 0 && $skippedLeave === 0 && $skippedExisting === 0) {
+                    $namesStr = implode(', ', array_keys($holidayNamesHit));
+                    $error = "No shifts were scheduled because all selected date(s) fall on company holiday(s): {$namesStr}.";
+                } else {
+                    $success = "Scheduled {$insertedCount} shift(s) across {$empCount} employee(s).";
+                    if ($skippedHoliday > 0) {
+                        $namesStr = implode(', ', array_keys($holidayNamesHit));
+                        $success .= " Blocked {$skippedHoliday} shift(s) on company holiday(s) ({$namesStr}).";
+                    }
+                    if ($skippedLeave > 0) {
+                        $success .= " Skipped {$skippedLeave} day(s) due to approved time off.";
+                    }
+                    if ($skippedExisting > 0) {
+                        $success .= " Skipped {$skippedExisting} already-scheduled shift(s).";
+                    }
                 }
-                if ($skippedExisting > 0) {
-                    $success .= " Skipped {$skippedExisting} already-scheduled shift(s).";
+
+                if ($error === '') {
+                    $employeeIds = [];
                 }
-            } catch (Exception $e) {
+            } catch (Throwable $e) {
                 if ($pdo->inTransaction()) {
                     $pdo->rollBack();
                 }
+                error_log('Generate schedule error: ' . $e->getMessage());
                 $error = 'Failed to generate schedule: ' . $e->getMessage();
             }
         }
@@ -302,24 +511,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $canManageSchedule) {
 $shiftTemplates = $pdo->query('SELECT * FROM shift_templates ORDER BY default_start_time ASC')->fetchAll();
 
 // Fetch Active Employees
-$employeesList = $pdo->query('
-    SELECT e.employee_id, e.first_name, e.last_name, d.department_name 
+$employeesList = $pdo->query("
+    SELECT e.employee_id, e.first_name, e.last_name, d.department_name
     FROM employees e
     LEFT JOIN departments d ON e.department_id = d.department_id
-    WHERE e.employment_status = "active"
+    WHERE e.employment_status = 'active'
     ORDER BY e.last_name ASC, e.first_name ASC
-')->fetchAll();
+")->fetchAll();
 
 // Fetch Active Locations
 $activeLocations = $pdo->query('SELECT location_id, location_name FROM locations WHERE is_active = TRUE ORDER BY location_name ASC')->fetchAll();
 
 // Fetch Weekly Roster Shifts
 $rosterStmt = $pdo->prepare('
-    SELECT sa.*, e.first_name, e.last_name, d.department_name, st.template_name
+    SELECT sa.*, e.first_name, e.last_name, d.department_name
     FROM shift_assignments sa
     JOIN employees e ON sa.employee_id = e.employee_id
     LEFT JOIN departments d ON e.department_id = d.department_id
-    LEFT JOIN shift_templates st ON sa.shift_template_id = st.shift_template_id
     WHERE sa.shift_date BETWEEN :monday AND :sunday
     ORDER BY sa.shift_date ASC, sa.start_time ASC
 ');
@@ -331,6 +539,9 @@ $shiftsByDay = [];
 foreach ($weekShifts as $shift) {
     $shiftsByDay[$shift['shift_date']][] = $shift;
 }
+
+// Fetch company holidays for the displayed week
+$weekHolidaysByDay = getCompanyHolidaysByDay($pdo, $mondayDate, $sundayDate, null);
 
 $daysOfWeek = [
     1 => 'Mon',
@@ -346,114 +557,213 @@ $pageTitle = 'Shift Roster & Scheduling';
 require_once __DIR__ . '/../includes/header.php';
 ?>
 
-<div class="widescreen-container" style="max-width: 1440px; margin: 0 auto; padding: 0 1.5rem 2rem;">
+<div class="schedule-page">
 
-    <!-- TOP SYSTEM DIRECTORY HEADER -->
-    <div class="directory-header" style="margin-top: 1.5rem; margin-bottom: 1.5rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
+    <!-- TOP HEADER & WEEK NAVIGATION -->
+    <div class="page-header schedule-header">
         <div>
-            <h2>Shift Roster & Schedule Generator</h2>
-            <p class="subtitle">Weekly roster view • <?= date('M j, Y', strtotime($mondayDate)) ?> – <?= date('M j, Y', strtotime($sundayDate)) ?></p>
+            <h2>Shift Roster &amp; Schedule Generator</h2>
+            <p class="page-subtitle">
+                Weekly roster view &bull; <?= date('M j, Y', strtotime($mondayDate)) ?> &ndash; <?= date('M j, Y', strtotime($sundayDate)) ?>
+            </p>
         </div>
-        <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
-            <a href="schedule.php?week=<?= $weekOffset - 1 ?>" class="btn-reset" style="text-decoration: none; font-size: 0.85rem;">← Prev Week</a>
-            <a href="schedule.php?week=0" class="btn-reset" style="text-decoration: none; font-size: 0.85rem;">Current Week</a>
-            <a href="schedule.php?week=<?= $weekOffset + 1 ?>" class="btn-reset" style="text-decoration: none; font-size: 0.85rem;">Next Week →</a>
+
+        <div class="schedule-toolbar">
+            <a href="schedule.php?week=<?= $weekOffset - 1 ?>" class="btn btn--secondary btn--sm">&larr; Prev Week</a>
+            <a href="schedule.php?week=0" class="btn btn--secondary btn--sm">Current Week</a>
+            <a href="schedule.php?week=<?= $weekOffset + 1 ?>" class="btn btn--secondary btn--sm">Next Week &rarr;</a>
+
+            <?php if ($canExportSchedule): ?>
+                <a href="schedule.php?week=<?= $weekOffset ?>&amp;export=csv" class="btn btn--secondary btn--sm">Export CSV</a>
+            <?php endif; ?>
+
             <?php if ($canManageSchedule): ?>
-                <form method="POST" action="schedule.php?week=<?= $weekOffset ?>" style="margin: 0;" onsubmit="return confirm('Queue this week\'s schedule emails for all scheduled employees?');">
+                <form method="POST" action="schedule.php?week=<?= $weekOffset ?>" class="inline-form" onsubmit="return confirm('Queue this week\'s schedule emails for all scheduled employees?');">
                     <?= csrfField() ?>
                     <input type="hidden" name="action" value="email_week_schedules">
-                    <button type="submit" class="btn-submit" style="padding: 0.45rem 0.85rem; font-size: 0.85rem; width: auto;">Email Week Schedules</button>
+                    <button type="submit" class="btn btn--sm">Email Week Schedules</button>
                 </form>
             <?php endif; ?>
         </div>
     </div>
 
-    <?php if ($error): ?><div class="alert-danger" style="margin-bottom: 1rem;"><?= htmlspecialchars($error) ?></div><?php endif; ?>
-    <?php if ($success): ?><div class="alert-success" style="margin-bottom: 1rem;"><?= htmlspecialchars($success) ?></div><?php endif; ?>
+    <?php if ($error): ?>
+        <div class="alert-box alert-box--error"><?= htmlspecialchars($error) ?></div>
+    <?php endif; ?>
+    <?php if ($success): ?>
+        <div class="alert-box alert-box--success"><?= htmlspecialchars($success) ?></div>
+    <?php endif; ?>
 
     <?php if ($canManageSchedule): ?>
-        <!-- SCHEDULE WORK DATE RANGE FORM -->
-        <div class="card" style="margin-bottom: 1.5rem;">
-            <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #edf2f7; padding-bottom: 0.5rem; margin-bottom: 1.25rem;">
-                <h3 style="margin: 0; color: #2b6cb0;">Schedule Work Date Range</h3>
-                <span style="font-size: 0.82rem; color: #718096;">Hold Ctrl (Windows) or Cmd (Mac) to select multiple employees</span>
+        <!-- SCHEDULE WORK DATE / RANGE FORM -->
+        <div class="card schedule-generator-card">
+            <div class="card-head schedule-generator-head">
+                <h3>Schedule Shifts</h3>
+                <div class="schedule-mode-buttons" role="group" aria-label="Scheduling Mode">
+                    <button
+                        type="button"
+                        class="btn btn--sm <?= $activeScheduleMode === 'single_day' ? '' : 'btn--secondary' ?>"
+                        data-mode-btn="single_day"
+                        aria-pressed="<?= $activeScheduleMode === 'single_day' ? 'true' : 'false' ?>"
+                        onclick="setScheduleMode('single_day')"
+                    >
+                        Single Day
+                    </button>
+                    <button
+                        type="button"
+                        class="btn btn--sm <?= $activeScheduleMode === 'date_range' ? '' : 'btn--secondary' ?>"
+                        data-mode-btn="date_range"
+                        aria-pressed="<?= $activeScheduleMode === 'date_range' ? 'true' : 'false' ?>"
+                        onclick="setScheduleMode('date_range')"
+                    >
+                        Date Range
+                    </button>
+                    <button
+                        type="button"
+                        class="btn btn--sm <?= $activeScheduleMode === 'range_days' ? '' : 'btn--secondary' ?>"
+                        data-mode-btn="range_days"
+                        aria-pressed="<?= $activeScheduleMode === 'range_days' ? 'true' : 'false' ?>"
+                        onclick="setScheduleMode('range_days')"
+                    >
+                        Date Range + Days of Week
+                    </button>
+                </div>
             </div>
 
-            <form method="POST" action="schedule.php?week=<?= $weekOffset ?>">
+            <form method="POST" action="schedule.php?week=<?= $weekOffset ?>" class="schedule-form" onsubmit="return validateScheduleForm();">
                 <?= csrfField() ?>
                 <input type="hidden" name="action" value="create_schedule_range">
+                <input type="hidden" name="schedule_mode" id="schedule_mode" value="<?= htmlspecialchars($activeScheduleMode) ?>">
 
-                <!-- ROW 1: MULTI-SELECT EMPLOYEES, DATE RANGE & DAYS OFF -->
-                <div class="form-row" style="display: flex; gap: 1rem; margin-bottom: 1.25rem; flex-wrap: wrap; align-items: flex-start;">
-                    <div class="form-group" style="flex: 1.5; min-width: 240px;">
-                        <label for="employee_ids" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">Employees *</label>
-                        <select id="employee_ids" name="employee_ids[]" multiple required size="5" style="width: 100%; padding: 0.45rem; border: 1px solid #cbd5e0; border-radius: 4px; background: #fff;">
-                            <?php foreach ($employeesList as $emp): ?>
-                                <option value="<?= $emp['employee_id'] ?>" style="padding: 0.25rem 0.4rem;">
-                                    <?= htmlspecialchars($emp['last_name'] . ', ' . $emp['first_name']) ?> (<?= htmlspecialchars($emp['department_name'] ?? 'Unassigned') ?>)
-                                </option>
-                            <?php endforeach; ?>
-                        </select>
-                    </div>
-
-                    <div style="flex: 2; min-width: 300px; display: flex; flex-direction: column; gap: 1rem;">
-                        <div style="display: flex; gap: 1rem; flex-wrap: wrap;">
-                            <div class="form-group" style="flex: 1; min-width: 150px; margin-bottom: 0;">
-                                <label for="start_date" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">Range Start Date *</label>
-                                <input type="date" id="start_date" name="start_date" required value="<?= date('Y-m-d') ?>" style="width: 100%; padding: 0.5rem; border: 1px solid #cbd5e0; border-radius: 4px;">
-                            </div>
-
-                            <div class="form-group" style="flex: 1; min-width: 150px; margin-bottom: 0;">
-                                <label for="end_date" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">Range End Date *</label>
-                                <input type="date" id="end_date" name="end_date" required value="<?= date('Y-m-d', strtotime('+13 days')) ?>" style="width: 100%; padding: 0.5rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+                <div class="schedule-form-top">
+                    <div class="field-group schedule-employees-col">
+                        <div class="emp-checklist-header">
+                            <span class="field-label">Employees *</span>
+                            <div class="emp-checklist-actions">
+                                <button type="button" class="link-btn" onclick="setAllEmployees(true)">Select All</button>
+                                <button type="button" class="link-btn" onclick="setAllEmployees(false)">Clear</button>
                             </div>
                         </div>
 
-                        <div class="form-group" style="margin-bottom: 0;">
-                            <label style="font-weight: 600; font-size: 0.85rem; color: #4a5568; display: block; margin-bottom: 0.35rem;">Scheduled Days (Deselect Days Off) *</label>
-                            <div style="display: flex; flex-wrap: wrap; gap: 0.45rem;">
-                                <?php foreach ($daysOfWeek as $isoNum => $shortName): 
-                                    $isWeekday = ($isoNum <= 5);
-                                ?>
-                                    <label style="display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.45rem 0.7rem; border: 2px solid <?= $isWeekday ? '#3182ce' : '#e2e8f0' ?>; border-radius: 6px; background: <?= $isWeekday ? '#ebf8ff' : '#f8fafc' ?>; color: <?= $isWeekday ? '#2b6cb0' : '#4a5568' ?>; cursor: pointer; font-size: 0.85rem; font-weight: 600; transition: all 0.15s;">
-                                        <input type="checkbox" name="working_days[]" value="<?= $isoNum ?>" <?= $isWeekday ? 'checked' : '' ?> onchange="styleDayBox(this)">
-                                        <?= $shortName ?>
-                                    </label>
-                                <?php endforeach; ?>
+                        <div class="emp-checkbox-box" id="employee_checkbox_list" role="group" aria-label="Employees">
+                            <?php foreach ($employeesList as $emp):
+                                $empIdInt = (int)$emp['employee_id'];
+                                $isChecked = in_array($empIdInt, $employeeIds, true);
+                            ?>
+                                <label class="emp-checkbox-row <?= $isChecked ? 'is-checked' : '' ?>">
+                                    <input
+                                        type="checkbox"
+                                        class="emp-select-checkbox"
+                                        name="employee_ids[]"
+                                        value="<?= $empIdInt ?>"
+                                        <?= $isChecked ? 'checked' : '' ?>
+                                    >
+                                    <span class="emp-checkbox-name">
+                                        <?= htmlspecialchars($emp['last_name'] . ', ' . $emp['first_name']) ?>
+                                    </span>
+                                    <span class="emp-checkbox-dept">
+                                        <?= htmlspecialchars($emp['department_name'] ?? 'Unassigned') ?>
+                                    </span>
+                                </label>
+                            <?php endforeach; ?>
+                        </div>
+                        <span class="schedule-hint">Click to toggle; hold Shift + click to select or clear a range</span>
+                    </div>
+
+                    <div class="schedule-dates-col">
+                        <!-- MODE 1: SINGLE DAY -->
+                        <div id="mode_single_day_fields" class="<?= $activeScheduleMode === 'single_day' ? '' : 'is-hidden' ?>">
+                            <div class="field-group">
+                                <label for="single_date" class="field-label">Shift Date *</label>
+                                <input
+                                    type="date"
+                                    id="single_date"
+                                    name="single_date"
+                                    value="<?= htmlspecialchars($_POST['single_date'] ?? date('Y-m-d')) ?>"
+                                    <?= $activeScheduleMode === 'single_day' ? 'required' : '' ?>
+                                    class="field-control"
+                                >
+                            </div>
+                        </div>
+
+                        <!-- MODE 2 & 3: DATE RANGE -->
+                        <div id="mode_range_fields" class="<?= $activeScheduleMode !== 'single_day' ? '' : 'is-hidden' ?>">
+                            <div class="schedule-date-pair">
+                                <div class="field-group">
+                                    <label for="start_date" class="field-label">Range Start Date *</label>
+                                    <input
+                                        type="date"
+                                        id="start_date"
+                                        name="start_date"
+                                        value="<?= htmlspecialchars($_POST['start_date'] ?? date('Y-m-d')) ?>"
+                                        <?= $activeScheduleMode !== 'single_day' ? 'required' : '' ?>
+                                        class="field-control"
+                                    >
+                                </div>
+
+                                <div class="field-group">
+                                    <label for="end_date" class="field-label">Range End Date *</label>
+                                    <input
+                                        type="date"
+                                        id="end_date"
+                                        name="end_date"
+                                        value="<?= htmlspecialchars($_POST['end_date'] ?? date('Y-m-d', strtotime('+13 days'))) ?>"
+                                        <?= $activeScheduleMode !== 'single_day' ? 'required' : '' ?>
+                                        class="field-control"
+                                    >
+                                </div>
+                            </div>
+
+                            <!-- MODE 3 ONLY: DAYS OF WEEK SELECTION -->
+                            <div class="field-group <?= $activeScheduleMode === 'range_days' ? '' : 'is-hidden' ?>" id="mode_days_of_week_field">
+                                <span class="field-label">Days of Week *</span>
+                                <div class="day-pills-grid">
+                                    <?php
+                                    $postedDays = isset($_POST['working_days'])
+                                        ? array_map('intval', (array)$_POST['working_days'])
+                                        : [1, 2, 3, 4, 5];
+                                    foreach ($daysOfWeek as $isoNum => $shortName):
+                                        $isDayChecked = in_array($isoNum, $postedDays, true);
+                                    ?>
+                                        <label class="day-pill <?= $isDayChecked ? 'is-checked' : '' ?>">
+                                            <input type="checkbox" name="working_days[]" value="<?= $isoNum ?>" <?= $isDayChecked ? 'checked' : '' ?> onchange="styleDayBox(this)">
+                                            <span><?= $shortName ?></span>
+                                        </label>
+                                    <?php endforeach; ?>
+                                </div>
                             </div>
                         </div>
                     </div>
                 </div>
 
-                <!-- ROW 2: TEMPLATE, TIMES & LOCATION -->
-                <div class="form-row" style="display: flex; gap: 1rem; margin-bottom: 1.25rem; flex-wrap: wrap;">
-                    <div class="form-group" style="flex: 1.4; min-width: 220px;">
-                        <label for="shift_template_id" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">Shift Template (Optional)</label>
-                        <select id="shift_template_id" name="shift_template_id" onchange="applyTemplate(this)" style="width: 100%; padding: 0.55rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+                <div class="schedule-form-bottom">
+                    <div class="field-group schedule-tpl-col">
+                        <label for="shift_template_id" class="field-label">Shift Template (Optional)</label>
+                        <select id="shift_template_id" name="shift_template_id" onchange="applyTemplate(this)" class="field-control">
                             <option value="" data-start="" data-end="">-- Custom Shift Hours --</option>
                             <?php foreach ($shiftTemplates as $tpl): ?>
-                                <option value="<?= $tpl['shift_template_id'] ?>" 
-                                        data-start="<?= date('H:i', strtotime($tpl['default_start_time'])) ?>" 
+                                <option value="<?= $tpl['shift_template_id'] ?>"
+                                        data-start="<?= date('H:i', strtotime($tpl['default_start_time'])) ?>"
                                         data-end="<?= date('H:i', strtotime($tpl['default_end_time'])) ?>">
-                                    <?= htmlspecialchars($tpl['template_name']) ?> (<?= date('g:i A', strtotime($tpl['default_start_time'])) ?> – <?= date('g:i A', strtotime($tpl['default_end_time'])) ?>)
+                                    <?= htmlspecialchars($tpl['template_name']) ?> (<?= date('g:i A', strtotime($tpl['default_start_time'])) ?> &ndash; <?= date('g:i A', strtotime($tpl['default_end_time'])) ?>)
                                 </option>
                             <?php endforeach; ?>
                         </select>
                     </div>
 
-                    <div class="form-group" style="flex: 0.8; min-width: 130px;">
-                        <label for="start_time" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">Start Time *</label>
-                        <input type="time" id="start_time" name="start_time" required value="08:00" style="width: 100%; padding: 0.5rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+                    <div class="field-group schedule-time-col">
+                        <label for="start_time" class="field-label">Start Time *</label>
+                        <input type="time" id="start_time" name="start_time" required value="08:00" class="field-control">
                     </div>
 
-                    <div class="form-group" style="flex: 0.8; min-width: 130px;">
-                        <label for="end_time" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">End Time *</label>
-                        <input type="time" id="end_time" name="end_time" required value="17:00" style="width: 100%; padding: 0.5rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+                    <div class="field-group schedule-time-col">
+                        <label for="end_time" class="field-label">End Time *</label>
+                        <input type="time" id="end_time" name="end_time" required value="17:00" class="field-control">
                     </div>
 
-                    <div class="form-group" style="flex: 1.2; min-width: 200px;">
-                        <label for="location_select" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">Location *</label>
-                        <select id="location_select" name="location_select" onchange="toggleCustomLocation(this.value)" required style="width: 100%; padding: 0.55rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+                    <div class="field-group schedule-loc-col">
+                        <label for="location_select" class="field-label">Location *</label>
+                        <select id="location_select" name="location_select" onchange="toggleCustomLocation(this.value)" required class="field-control">
                             <option value="">-- Select Location --</option>
                             <?php foreach ($activeLocations as $loc): ?>
                                 <option value="<?= htmlspecialchars($loc['location_name']) ?>">
@@ -465,77 +775,85 @@ require_once __DIR__ . '/../includes/header.php';
                     </div>
                 </div>
 
-                <!-- Custom Location Text Wrapper -->
-                <div class="form-group" id="custom_location_wrapper" style="display: none; margin-bottom: 1.25rem;">
-                    <label for="custom_location" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">Custom Location Name *</label>
-                    <input type="text" id="custom_location" name="custom_location" placeholder="e.g. Remote / Client Site" style="width: 100%; padding: 0.55rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+                <div class="field-group schedule-custom-loc" id="custom_location_wrapper">
+                    <label for="custom_location" class="field-label">Custom Location Name *</label>
+                    <input type="text" id="custom_location" name="custom_location" placeholder="e.g. Remote / Client Site" class="field-control">
                 </div>
 
-                <button type="submit" class="btn-submit" style="padding: 0.65rem 1.5rem; font-size: 0.95rem; width: auto;">Generate Range Schedule</button>
+                <div class="schedule-submit-row">
+                    <button type="submit" class="btn" id="schedule_submit_btn">Schedule Shifts</button>
+                </div>
             </form>
         </div>
     <?php endif; ?>
 
     <!-- WEEKLY ROSTER GRID -->
-    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 1rem;">
-        <?php 
+    <div class="roster-grid">
+        <?php
         for ($i = 0; $i < 7; $i++):
             $currentDayObj = clone $startDateObj;
             $currentDayObj->modify("+$i day");
-            $dayDateStr = $currentDayObj->format('Y-m-d');
-            $dayName    = $currentDayObj->format('l');
-            $dayDisplay = $currentDayObj->format('M j');
-            $isToday    = ($dayDateStr === date('Y-m-d'));
-            $dayShifts  = $shiftsByDay[$dayDateStr] ?? [];
+            $dayDateStr  = $currentDayObj->format('Y-m-d');
+            $dayName     = $currentDayObj->format('l');
+            $dayDisplay  = $currentDayObj->format('M j');
+            $isToday     = ($dayDateStr === date('Y-m-d'));
+            $dayShifts   = $shiftsByDay[$dayDateStr] ?? [];
+            $dayHolidays = $weekHolidaysByDay[$dayDateStr] ?? [];
         ?>
-            <div class="card" style="margin: 0; padding: 1rem; <?= $isToday ? 'border: 1px solid #bee3f8;' : '' ?>">
-                <div style="border-bottom: 2px solid <?= $isToday ? '#3182ce' : '#edf2f7' ?>; padding-bottom: 0.5rem; margin-bottom: 0.85rem; display: flex; justify-content: space-between; align-items: center;">
-                    <div>
-                        <strong style="color: <?= $isToday ? '#2b6cb0' : '#2d3748' ?>; font-size: 0.95rem;"><?= $dayName ?></strong>
+            <div class="card roster-day-card <?= $isToday ? 'roster-day-card--today' : '' ?> <?= !empty($dayHolidays) ? 'roster-day-card--holiday' : '' ?>">
+                <div class="roster-day-head <?= $isToday ? 'roster-day-head--today' : '' ?>">
+                    <div class="roster-day-title">
+                        <strong><?= $dayName ?></strong>
                         <?php if ($isToday): ?>
-                            <span class="badge badge-active" style="margin-left: 0.25rem; font-size: 0.7rem;">Today</span>
+                            <span class="pill-today">Today</span>
                         <?php endif; ?>
                     </div>
-                    <span style="font-size: 0.82rem; color: #718096; font-weight: 600;"><?= $dayDisplay ?></span>
+                    <span class="roster-day-date"><?= $dayDisplay ?></span>
                 </div>
 
-                <?php if (!empty($dayShifts)): ?>
-                    <?php foreach ($dayShifts as $s): ?>
-                        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-left: 3px solid #3182ce; padding: 0.65rem; border-radius: 6px; margin-bottom: 0.6rem; font-size: 0.85rem;">
-                            <div style="font-weight: 700; color: #1a202c;">
-                                <?= htmlspecialchars($s['first_name'] . ' ' . $s['last_name']) ?>
+                <?php if (!empty($dayHolidays)): ?>
+                    <div class="roster-holiday-banner">
+                        <?php foreach ($dayHolidays as $hol): ?>
+                            <div class="roster-holiday-item">
+                                <span class="status-badge status-badge--info">Holiday</span>
+                                <strong><?= htmlspecialchars((string)$hol['holiday_name']) ?></strong>
+                                <?php if (!empty($hol['location_name'])): ?>
+                                    <span class="roster-holiday-scope">(<?= htmlspecialchars((string)$hol['location_name']) ?>)</span>
+                                <?php endif; ?>
                             </div>
-
-                            <?php if (!empty($s['template_name'])): ?>
-                                <div style="margin-top: 0.25rem;">
-                                    <span class="badge badge-shift" style="font-size: 0.72rem;">
-                                        <?= htmlspecialchars($s['template_name']) ?>
-                                    </span>
-                                </div>
-                            <?php endif; ?>
-
-                            <div style="color: #2b6cb0; font-weight: 600; margin-top: 0.35rem; font-size: 0.82rem;">
-                                <?= date('g:i A', strtotime($s['start_time'])) ?> – <?= date('g:i A', strtotime($s['end_time'])) ?>
-                            </div>
-
-                            <div style="color: #718096; font-size: 0.78rem; margin-top: 0.15rem;">
-                                <?= htmlspecialchars($s['location'] ?? 'Main Office') ?>
-                            </div>
-
-                            <?php if ($canManageSchedule): ?>
-                                <form method="POST" action="schedule.php?week=<?= $weekOffset ?>" style="margin-top: 0.45rem; padding-top: 0.35rem; border-top: 1px solid #edf2f7; text-align: right;" onsubmit="return confirm('Remove this shift assignment?');">
-                                    <?= csrfField() ?>
-                                    <input type="hidden" name="action" value="delete_shift">
-                                    <input type="hidden" name="shift_id" value="<?= $s['shift_id'] ?>">
-                                    <button type="submit" style="background: none; border: none; color: #e53e3e; font-size: 0.75rem; font-weight: 600; cursor: pointer; padding: 0;">Remove</button>
-                                </form>
-                            <?php endif; ?>
-                        </div>
-                    <?php endforeach; ?>
-                <?php else: ?>
-                    <div style="text-align: center; padding: 1.75rem 0.5rem; color: #a0aec0; font-size: 0.85rem;">
-                        No shifts assigned.
+                        <?php endforeach; ?>
                     </div>
+                <?php endif; ?>
+
+                <?php if (!empty($dayShifts)): ?>
+                    <div class="roster-shift-list">
+                        <?php foreach ($dayShifts as $s): ?>
+                            <div class="roster-shift-item">
+                                <div class="roster-shift-emp">
+                                    <?= htmlspecialchars($s['first_name'] . ' ' . $s['last_name']) ?>
+                                </div>
+
+                                <div class="roster-shift-time">
+                                    <?= date('g:i A', strtotime($s['start_time'])) ?> &ndash; <?= date('g:i A', strtotime($s['end_time'])) ?>
+                                </div>
+
+                                <div class="roster-shift-loc">
+                                    <?= htmlspecialchars($s['location'] ?? 'Main Office') ?>
+                                </div>
+
+                                <?php if ($canManageSchedule): ?>
+                                    <form method="POST" action="schedule.php?week=<?= $weekOffset ?>" class="roster-shift-remove-form" onsubmit="return confirm('Remove this shift assignment?');">
+                                        <?= csrfField() ?>
+                                        <input type="hidden" name="action" value="delete_shift">
+                                        <input type="hidden" name="shift_id" value="<?= $s['shift_id'] ?>">
+                                        <button type="submit" class="roster-remove-btn">Remove</button>
+                                    </form>
+                                <?php endif; ?>
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
+                <?php elseif (empty($dayHolidays)): ?>
+                    <div class="roster-empty">No shifts assigned.</div>
                 <?php endif; ?>
             </div>
         <?php endfor; ?>
@@ -544,6 +862,56 @@ require_once __DIR__ . '/../includes/header.php';
 </div>
 
 <script>
+function setScheduleMode(mode) {
+    const modeInput = document.getElementById('schedule_mode');
+    const singleFields = document.getElementById('mode_single_day_fields');
+    const rangeFields = document.getElementById('mode_range_fields');
+    const daysField = document.getElementById('mode_days_of_week_field');
+    const singleDateInput = document.getElementById('single_date');
+    const startDateInput = document.getElementById('start_date');
+    const endDateInput = document.getElementById('end_date');
+    const submitBtn = document.getElementById('schedule_submit_btn');
+
+    if (modeInput) {
+        modeInput.value = mode;
+    }
+
+    document.querySelectorAll('[data-mode-btn]').forEach(function (btn) {
+        const isCurrent = btn.getAttribute('data-mode-btn') === mode;
+        btn.classList.toggle('btn--secondary', !isCurrent);
+        btn.setAttribute('aria-pressed', isCurrent ? 'true' : 'false');
+    });
+
+    const isSingle = mode === 'single_day';
+    const hasDaysOfWeek = mode === 'range_days';
+
+    if (singleFields) singleFields.classList.toggle('is-hidden', !isSingle);
+    if (rangeFields) rangeFields.classList.toggle('is-hidden', isSingle);
+    if (daysField) daysField.classList.toggle('is-hidden', !hasDaysOfWeek);
+
+    if (singleDateInput) singleDateInput.required = isSingle;
+    if (startDateInput) startDateInput.required = !isSingle;
+    if (endDateInput) endDateInput.required = !isSingle;
+
+    if (submitBtn) {
+        if (mode === 'single_day') {
+            submitBtn.textContent = 'Schedule Single Day';
+        } else if (mode === 'date_range') {
+            submitBtn.textContent = 'Schedule Date Range';
+        } else {
+            submitBtn.textContent = 'Schedule Selected Days in Range';
+        }
+    }
+}
+
+function validateScheduleForm() {
+    if (!document.querySelector('.emp-select-checkbox:checked')) {
+        alert('Please select at least one employee.');
+        return false;
+    }
+    return true;
+}
+
 function applyTemplate(select) {
     const selectedOption = select.options[select.selectedIndex];
     const startTime = selectedOption.getAttribute('data-start');
@@ -557,21 +925,81 @@ function applyTemplate(select) {
 
 function toggleCustomLocation(value) {
     const customWrapper = document.getElementById('custom_location_wrapper');
+    const customInput = document.getElementById('custom_location');
+    if (!customWrapper || !customInput) return;
+
     if (value === 'CUSTOM') {
-        customWrapper.style.display = 'block';
-        document.getElementById('custom_location').required = true;
+        customWrapper.classList.add('is-visible');
+        customInput.required = true;
     } else {
-        customWrapper.style.display = 'none';
-        document.getElementById('custom_location').required = false;
+        customWrapper.classList.remove('is-visible');
+        customInput.required = false;
     }
 }
 
 function styleDayBox(checkbox) {
-    const label = checkbox.parentElement;
-    label.style.borderColor = checkbox.checked ? '#3182ce' : '#e2e8f0';
-    label.style.background  = checkbox.checked ? '#ebf8ff' : '#f8fafc';
-    label.style.color       = checkbox.checked ? '#2b6cb0' : '#4a5568';
+    const label = checkbox.closest('.day-pill');
+    if (!label) return;
+    label.classList.toggle('is-checked', checkbox.checked);
 }
+
+document.addEventListener('DOMContentLoaded', function () {
+    const modeInput = document.getElementById('schedule_mode');
+    if (modeInput) {
+        setScheduleMode(modeInput.value);
+    }
+
+    const container = document.getElementById('employee_checkbox_list');
+    if (!container) return;
+
+    const boxes = Array.from(container.querySelectorAll('.emp-select-checkbox'));
+    let lastClickedIndex = null;
+
+    function syncRowState(checkbox) {
+        const row = checkbox.closest('.emp-checkbox-row');
+        if (row) {
+            row.classList.toggle('is-checked', checkbox.checked);
+        }
+    }
+
+    container.addEventListener('click', function (event) {
+        const target = event.target;
+        if (!target || !target.classList.contains('emp-select-checkbox')) return;
+
+        const currentIndex = boxes.indexOf(target);
+        if (currentIndex === -1) return;
+
+        if (event.shiftKey && lastClickedIndex !== null) {
+            const start = Math.min(lastClickedIndex, currentIndex);
+            const end = Math.max(lastClickedIndex, currentIndex);
+            const shouldCheck = target.checked;
+
+            for (let i = start; i <= end; i++) {
+                boxes[i].checked = shouldCheck;
+                syncRowState(boxes[i]);
+            }
+        } else {
+            syncRowState(target);
+        }
+
+        lastClickedIndex = currentIndex;
+    });
+
+    container.addEventListener('change', function (event) {
+        const target = event.target;
+        if (target && target.classList.contains('emp-select-checkbox')) {
+            syncRowState(target);
+        }
+    });
+
+    window.setAllEmployees = function (checked) {
+        boxes.forEach(function (box) {
+            box.checked = checked;
+            syncRowState(box);
+        });
+        lastClickedIndex = null;
+    };
+});
 </script>
 
 <?php require_once __DIR__ . '/../includes/footer.php'; ?>

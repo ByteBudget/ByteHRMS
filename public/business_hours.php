@@ -8,7 +8,7 @@ if (!hasRole('admin')) {
     http_response_code(403);
     $pageTitle = 'Access Denied';
     require_once __DIR__ . '/../includes/header.php';
-    echo '<div class="container"><div class="alert-danger"><strong>Access Denied:</strong> Admin privileges required.</div></div>';
+    echo '<div class="alert-box alert-box--error"><strong>Access Denied:</strong> Admin privileges required.</div>';
     require_once __DIR__ . '/../includes/footer.php';
     exit;
 }
@@ -82,38 +82,36 @@ $pageTitle = 'Business Hours & Break Configuration';
 require_once __DIR__ . '/../includes/header.php';
 ?>
 
-<div class="container">
-    <div class="directory-header" style="margin-top: 1.5rem; margin-bottom: 1.5rem;">
+<div class="settings-page">
+    <div class="page-header">
         <div>
-            <h2>Business Hours & Operating Schedule</h2>
-            <p class="subtitle">Configure daily open/close times, lunch break intervals, and unpaid break durations.</p>
+            <h2>Business Hours &amp; Operating Schedule</h2>
+            <p class="page-subtitle">Configure daily open/close times, lunch break intervals, and unpaid break durations.</p>
         </div>
     </div>
 
-    <!-- Two-column layout: Left sidebar + Right settings content -->
-    <div style="display: flex; gap: 2rem; align-items: flex-start; margin-top: 1rem; width: 100%;">
-        
-        <!-- LEFT COLUMN: Side Navigation Bar -->
-        <div style="width: 260px; min-width: 260px; flex-shrink: 0;">
-            <?php require_once __DIR__ . '/../includes/settings_sidebar.php'; ?>
-        </div>
+    <div class="settings-layout">
+        <?php require_once __DIR__ . '/../includes/settings_sidebar.php'; ?>
 
-        <!-- RIGHT COLUMN: Business Hours & Break Form -->
-        <div style="flex: 1 1 auto; min-width: 0;">
+        <main class="settings-content">
             <?php if ($error): ?>
-                <div class="alert-danger" style="margin-bottom: 1rem;"><?= htmlspecialchars($error) ?></div>
+                <div class="alert-box alert-box--error"><?= htmlspecialchars($error) ?></div>
             <?php endif; ?>
 
             <?php if ($success): ?>
-                <div class="alert-success" style="margin-bottom: 1rem;"><?= htmlspecialchars($success) ?></div>
+                <div class="alert-box alert-box--success"><?= htmlspecialchars($success) ?></div>
             <?php endif; ?>
 
             <div class="card">
-                <h3 style="margin-top: 0; color: #2b6cb0;">Operating Hours & Lunch Break Schedule</h3>
-                <form method="POST" action="business_hours.php">
+                <div class="card-head">
+                    <h3>Operating Hours &amp; Lunch Break Schedule</h3>
+                </div>
+
+                <form method="POST" action="business_hours.php" class="settings-form">
                     <?= csrfField() ?>
-                    <div class="table-responsive">
-                        <table class="table" style="font-size: 0.9rem; width: 100%;">
+
+                    <div class="table-responsive mobile-card-table-wrap">
+                        <table class="mobile-card-table hours-table">
                             <thead>
                                 <tr>
                                     <th>Day of Week</th>
@@ -125,38 +123,40 @@ require_once __DIR__ . '/../includes/header.php';
                                 </tr>
                             </thead>
                             <tbody>
-                                <?php foreach ($days as $day): 
+                                <?php foreach ($days as $day):
                                     $dayData = $businessHours[$day] ?? [
-                                        'is_open' => false, 
-                                        'open_time' => '08:00', 
-                                        'close_time' => '17:00',
+                                        'is_open'        => false,
+                                        'open_time'      => '08:00',
+                                        'close_time'     => '17:00',
                                         'break_duration' => 60,
-                                        'break_start' => '12:00',
-                                        'break_end' => '13:00'
+                                        'break_start'    => '12:00',
+                                        'break_end'      => '13:00',
                                     ];
                                 ?>
                                     <tr>
-                                        <td><strong><?= $day ?></strong></td>
-                                        <td>
-                                            <label style="display: flex; align-items: center; gap: 0.4rem; cursor: pointer;">
+                                        <td data-label="Day of Week" class="mobile-card-primary">
+                                            <strong><?= htmlspecialchars($day) ?></strong>
+                                        </td>
+                                        <td data-label="Status">
+                                            <label class="hours-open-toggle">
                                                 <input type="checkbox" name="is_open_<?= $day ?>" value="1" <?= ($dayData['is_open'] ?? false) ? 'checked' : '' ?>>
                                                 <span>Open</span>
                                             </label>
                                         </td>
-                                        <td>
-                                            <input type="time" name="open_time_<?= $day ?>" value="<?= htmlspecialchars($dayData['open_time'] ?? '08:00') ?>" style="padding: 0.3rem 0.5rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+                                        <td data-label="Opening Time">
+                                            <input type="time" name="open_time_<?= $day ?>" value="<?= htmlspecialchars($dayData['open_time'] ?? '08:00') ?>" class="field-control field-control--compact">
                                         </td>
-                                        <td>
-                                            <input type="time" name="close_time_<?= $day ?>" value="<?= htmlspecialchars($dayData['close_time'] ?? '17:00') ?>" style="padding: 0.3rem 0.5rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+                                        <td data-label="Closing Time">
+                                            <input type="time" name="close_time_<?= $day ?>" value="<?= htmlspecialchars($dayData['close_time'] ?? '17:00') ?>" class="field-control field-control--compact">
                                         </td>
-                                        <td>
-                                            <input type="number" name="break_duration_<?= $day ?>" min="0" max="240" step="5" value="<?= htmlspecialchars($dayData['break_duration'] ?? 60) ?>" placeholder="Mins" style="width: 70px; padding: 0.3rem 0.5rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+                                        <td data-label="Break (Mins)">
+                                            <input type="number" name="break_duration_<?= $day ?>" min="0" max="240" step="5" value="<?= htmlspecialchars((string)($dayData['break_duration'] ?? 60)) ?>" placeholder="Mins" class="field-control field-control--compact hours-mins-input">
                                         </td>
-                                        <td>
-                                            <div style="display: flex; gap: 0.3rem; align-items: center;">
-                                                <input type="time" name="break_start_<?= $day ?>" value="<?= htmlspecialchars($dayData['break_start'] ?? '12:00') ?>" style="padding: 0.3rem 0.4rem; border: 1px solid #cbd5e0; border-radius: 4px; font-size: 0.85rem;">
-                                                <span>to</span>
-                                                <input type="time" name="break_end_<?= $day ?>" value="<?= htmlspecialchars($dayData['break_end'] ?? '13:00') ?>" style="padding: 0.3rem 0.4rem; border: 1px solid #cbd5e0; border-radius: 4px; font-size: 0.85rem;">
+                                        <td data-label="Lunch Window">
+                                            <div class="hours-lunch-window">
+                                                <input type="time" name="break_start_<?= $day ?>" value="<?= htmlspecialchars($dayData['break_start'] ?? '12:00') ?>" class="field-control field-control--compact">
+                                                <span class="hours-window-sep">to</span>
+                                                <input type="time" name="break_end_<?= $day ?>" value="<?= htmlspecialchars($dayData['break_end'] ?? '13:00') ?>" class="field-control field-control--compact">
                                             </div>
                                         </td>
                                     </tr>
@@ -165,11 +165,12 @@ require_once __DIR__ . '/../includes/header.php';
                         </table>
                     </div>
 
-                    <button type="submit" class="btn-submit" style="margin-top: 1.5rem;">Save Hours & Break Settings</button>
+                    <div class="settings-form-actions">
+                        <button type="submit" class="btn">Save Hours &amp; Break Settings</button>
+                    </div>
                 </form>
             </div>
-        </div>
-
+        </main>
     </div>
 </div>
 

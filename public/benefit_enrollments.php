@@ -4,12 +4,126 @@ require_once __DIR__ . '/../includes/auth.php';
 
 requireLogin();
 
-if (!hasRole('admin')) {
+if (!hasRole('admin') && !hasRole('manager') && !hasRole('hr_specialist')) {
     http_response_code(403);
     $pageTitle = 'Access Denied';
     require_once __DIR__ . '/../includes/header.php';
-    echo '<div class="container"><div class="alert-danger"><strong>Access Denied:</strong> Admin privileges required.</div></div>';
+    echo '<div class="alert-box alert-box--error"><strong>Access Denied:</strong> Manager or HR privileges required.</div>';
     require_once __DIR__ . '/../includes/footer.php';
+    exit;
+}
+
+/**
+ * Neutralize spreadsheet formula prefixes (=, +, -, @) on exported CSV cells.
+ */
+function sanitizeBenefitEnrollmentCsvCell(string $value): string
+{
+    $trimmedStart = ltrim($value, " \t\r\n");
+    if ($trimmedStart !== '' && in_array($trimmedStart[0], ['=', '+', '-', '@'], true)) {
+        return "'" . $value;
+    }
+    return $value;
+}
+
+// Handle CSV Export before any HTML output
+if (($_GET['export'] ?? '') === 'csv') {
+    $exportStmt = $pdo->query('
+        SELECT
+            be.enrollment_id,
+            be.employee_id,
+            e.first_name,
+            e.last_name,
+            e.work_email,
+            d.department_name,
+            be.plan_id,
+            bp.plan_name,
+            bp.provider_name,
+            bp.plan_type,
+            be.coverage_tier,
+            be.employee_contribution,
+            be.employer_contribution,
+            be.start_date,
+            be.end_date
+        FROM benefit_enrollments be
+        JOIN employees e ON be.employee_id = e.employee_id
+        LEFT JOIN departments d ON e.department_id = d.department_id
+        JOIN benefit_plans bp ON be.plan_id = bp.plan_id
+        ORDER BY e.last_name ASC, e.first_name ASC, be.start_date DESC, be.enrollment_id DESC
+    ');
+    $exportEnrollments = $exportStmt->fetchAll(PDO::FETCH_ASSOC);
+
+    if (function_exists('logAudit')) {
+        try {
+            logAudit(
+                $pdo,
+                'benefit_enrollment.exported',
+                'benefit_enrollment',
+                null,
+                'Exported ' . count($exportEnrollments) . ' benefit enrollment record(s) to CSV',
+                null,
+                [
+                    'format'    => 'csv',
+                    'row_count' => count($exportEnrollments),
+                ]
+            );
+        } catch (Throwable $auditEx) {
+            error_log('Audit log failed in benefit enrollments CSV export: ' . $auditEx->getMessage());
+        }
+    }
+
+    $filename = 'benefit_enrollments_' . date('Y-m-d') . '.csv';
+    header('Content-Type: text/csv; charset=UTF-8');
+    header('Content-Disposition: attachment; filename="' . $filename . '"');
+    header('X-Content-Type-Options: nosniff');
+
+    $out = fopen('php://output', 'w');
+    fwrite($out, "\xEF\xBB\xBF");
+
+    fputcsv($out, [
+        'Enrollment ID',
+        'Employee ID',
+        'Employee Name',
+        'Work Email',
+        'Department',
+        'Plan ID',
+        'Benefit Plan',
+        'Provider',
+        'Plan Type',
+        'Coverage Tier',
+        'Employee Cost ($/mo)',
+        'Employer Cost ($/mo)',
+        'Total Monthly Cost ($/mo)',
+        'Start Date',
+        'End Date',
+    ]);
+
+    foreach ($exportEnrollments as $row) {
+        $empFullName = trim((string)($row['first_name'] ?? '') . ' ' . (string)($row['last_name'] ?? ''));
+        $deptName    = !empty($row['department_name']) ? (string)$row['department_name'] : 'Unassigned';
+        $empCost     = (float)($row['employee_contribution'] ?? 0);
+        $emprCost    = (float)($row['employer_contribution'] ?? 0);
+        $totalCost   = $empCost + $emprCost;
+
+        fputcsv($out, [
+            (int)$row['enrollment_id'],
+            (int)$row['employee_id'],
+            sanitizeBenefitEnrollmentCsvCell($empFullName),
+            sanitizeBenefitEnrollmentCsvCell((string)($row['work_email'] ?? '')),
+            sanitizeBenefitEnrollmentCsvCell($deptName),
+            (int)$row['plan_id'],
+            sanitizeBenefitEnrollmentCsvCell((string)($row['plan_name'] ?? '')),
+            sanitizeBenefitEnrollmentCsvCell((string)($row['provider_name'] ?? '')),
+            sanitizeBenefitEnrollmentCsvCell((string)($row['plan_type'] ?? '')),
+            sanitizeBenefitEnrollmentCsvCell(ucwords(str_replace('_', ' ', (string)($row['coverage_tier'] ?? '')))),
+            number_format($empCost, 2, '.', ''),
+            number_format($emprCost, 2, '.', ''),
+            number_format($totalCost, 2, '.', ''),
+            (string)($row['start_date'] ?? ''),
+            !empty($row['end_date']) ? (string)$row['end_date'] : 'Present',
+        ]);
+    }
+
+    fclose($out);
     exit;
 }
 
@@ -75,9 +189,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $oldRow = $oldStmt->fetch(PDO::FETCH_ASSOC) ?: null;
 
                 $stmt = $pdo->prepare('
-                    UPDATE benefit_enrollments 
-                    SET employee_id = :emp_id, plan_id = :plan_id, coverage_tier = :tier, 
-                        employee_contribution = :emp_contrib, employer_contribution = :empr_contrib, 
+                    UPDATE benefit_enrollments
+                    SET employee_id = :emp_id, plan_id = :plan_id, coverage_tier = :tier,
+                        employee_contribution = :emp_contrib, employer_contribution = :empr_contrib,
                         start_date = :start_date, end_date = :end_date
                     WHERE enrollment_id = :id
                 ');
@@ -176,15 +290,15 @@ if ($editId) {
 }
 
 $employeesList = $pdo->query('
-    SELECT employee_id, first_name, last_name, work_email 
-    FROM employees 
-    WHERE employment_status = "active" 
+    SELECT employee_id, first_name, last_name, work_email
+    FROM employees
+    WHERE employment_status = "active"
     ORDER BY last_name ASC, first_name ASC
 ')->fetchAll();
 
 $plansList = $pdo->query('
-    SELECT plan_id, plan_name, provider_name, plan_type 
-    FROM benefit_plans 
+    SELECT plan_id, plan_name, provider_name, plan_type
+    FROM benefit_plans
     ORDER BY plan_name ASC
 ')->fetchAll();
 
@@ -200,162 +314,165 @@ $pageTitle = 'Employee Benefit Enrollments';
 require_once __DIR__ . '/../includes/header.php';
 ?>
 
-<div class="container">
-    <div class="directory-header">
+<div class="benefits-page">
+    <div class="page-header">
         <div>
             <h2>Employee Benefit Enrollments</h2>
-            <p class="subtitle">Enroll employees in medical, dental, and retirement plans and manage contribution splits.</p>
+            <p class="page-subtitle">Enroll employees in medical, dental, and retirement plans and manage contribution splits.</p>
+        </div>
+        <div class="page-header-actions">
+            <a href="benefit_enrollments.php?export=csv" class="btn btn--secondary btn--sm">Export CSV</a>
+            <?php if (hasRole('admin')): ?>
+                <a href="benefit_plans.php" class="btn btn--secondary btn--sm">Manage Benefit Plans</a>
+            <?php endif; ?>
         </div>
     </div>
 
-    <!-- Two-column layout: Left sidebar + Right settings content -->
-    <div style="display: flex; gap: 2rem; align-items: flex-start; margin-top: 1rem; width: 100%;">
-        
-        <!-- LEFT COLUMN: Side Navigation Bar -->
-        <div style="width: 260px; min-width: 260px; flex-shrink: 0;">
-            <?php require_once __DIR__ . '/../includes/settings_sidebar.php'; ?>
+    <?php if ($error): ?>
+        <div class="alert-box alert-box--error"><?= htmlspecialchars($error) ?></div>
+    <?php endif; ?>
+    <?php if ($success): ?>
+        <div class="alert-box alert-box--success"><?= htmlspecialchars($success) ?></div>
+    <?php endif; ?>
+
+    <!-- New / Edit Enrollment Form Card -->
+    <div class="card">
+        <div class="card-head">
+            <h3><?= $editEnr ? 'Edit Benefit Enrollment' : 'Enroll Employee in Plan' ?></h3>
         </div>
 
-        <!-- RIGHT COLUMN: Benefit Enrollments Settings & Table -->
-        <div style="flex: 1 1 auto; min-width: 0;">
-            <?php if ($error): ?><div class="alert-danger" style="margin-bottom: 1rem;"><?= htmlspecialchars($error) ?></div><?php endif; ?>
-            <?php if ($success): ?><div class="alert-success" style="margin-bottom: 1rem;"><?= htmlspecialchars($success) ?></div><?php endif; ?>
+        <form method="POST" action="benefit_enrollments.php" class="benefits-form">
+            <?= csrfField() ?>
+            <input type="hidden" name="action" value="<?= $editEnr ? 'update' : 'create' ?>">
+            <?php if ($editEnr): ?>
+                <input type="hidden" name="enrollment_id" value="<?= $editEnr['enrollment_id'] ?>">
+            <?php endif; ?>
 
-            <!-- New / Edit Enrollment Form Card -->
-            <div class="card" style="margin-bottom: 1.5rem;">
-                <h3 style="margin-top: 0; color: #2b6cb0;"><?= $editEnr ? 'Edit Benefit Enrollment' : 'Enroll Employee in Plan' ?></h3>
-                <form method="POST" action="benefit_enrollments.php">
-                    <?= csrfField() ?>
-                    <input type="hidden" name="action" value="<?= $editEnr ? 'update' : 'create' ?>">
-                    <?php if ($editEnr): ?>
-                        <input type="hidden" name="enrollment_id" value="<?= $editEnr['enrollment_id'] ?>">
-                    <?php endif; ?>
+            <div class="benefits-two-col">
+                <div class="field-group">
+                    <label for="employee_id" class="field-label">Employee *</label>
+                    <select id="employee_id" name="employee_id" required class="field-control">
+                        <option value="">-- Select Employee --</option>
+                        <?php foreach ($employeesList as $emp): ?>
+                            <option value="<?= $emp['employee_id'] ?>" <?= ($editEnr['employee_id'] ?? '') == $emp['employee_id'] ? 'selected' : '' ?>>
+                                <?= htmlspecialchars($emp['last_name'] . ', ' . $emp['first_name']) ?> (<?= htmlspecialchars($emp['work_email']) ?>)
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
 
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label for="employee_id">Employee *</label>
-                            <select id="employee_id" name="employee_id" required>
-                                <option value="">-- Select Employee --</option>
-                                <?php foreach ($employeesList as $emp): ?>
-                                    <option value="<?= $emp['employee_id'] ?>" <?= ($editEnr['employee_id'] ?? '') == $emp['employee_id'] ? 'selected' : '' ?>>
-                                        <?= htmlspecialchars($emp['last_name'] . ', ' . $emp['first_name']) ?> (<?= htmlspecialchars($emp['work_email']) ?>)
-                                    </option>
-                                <?php endforeach; ?>
-                            </select>
-                        </div>
-
-                        <div class="form-group">
-                            <label for="plan_id">Benefit Plan *</label>
-                            <select id="plan_id" name="plan_id" required>
-                                <option value="">-- Select Benefit Plan --</option>
-                                <?php foreach ($plansList as $p): ?>
-                                    <option value="<?= $p['plan_id'] ?>" <?= ($editEnr['plan_id'] ?? '') == $p['plan_id'] ? 'selected' : '' ?>>
-                                        <?= htmlspecialchars($p['plan_name']) ?> (<?= htmlspecialchars($p['provider_name']) ?>)
-                                    </option>
-                                <?php endforeach; ?>
-                            </select>
-                        </div>
-                    </div>
-
-                    <div class="form-group">
-                        <label for="coverage_tier">Coverage Tier *</label>
-                        <select id="coverage_tier" name="coverage_tier" required>
-                            <option value="individual" <?= ($editEnr['coverage_tier'] ?? 'individual') === 'individual' ? 'selected' : '' ?>>Individual Only</option>
-                            <option value="spouse" <?= ($editEnr['coverage_tier'] ?? '') === 'spouse' ? 'selected' : '' ?>>Individual + Spouse</option>
-                            <option value="family" <?= ($editEnr['coverage_tier'] ?? '') === 'family' ? 'selected' : '' ?>>Full Family</option>
-                        </select>
-                    </div>
-
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label for="employee_contribution">Employee Cost ($/mo)</label>
-                            <input type="number" step="0.01" id="employee_contribution" name="employee_contribution" value="<?= htmlspecialchars($editEnr['employee_contribution'] ?? '0.00') ?>">
-                        </div>
-                        <div class="form-group">
-                            <label for="employer_contribution">Employer Cost ($/mo)</label>
-                            <input type="number" step="0.01" id="employer_contribution" name="employer_contribution" value="<?= htmlspecialchars($editEnr['employer_contribution'] ?? '0.00') ?>">
-                        </div>
-                    </div>
-
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label for="start_date">Enrollment Start *</label>
-                            <input type="date" id="start_date" name="start_date" required value="<?= htmlspecialchars($editEnr['start_date'] ?? date('Y-m-d')) ?>">
-                        </div>
-                        <div class="form-group">
-                            <label for="end_date">End Date (Optional)</label>
-                            <input type="date" id="end_date" name="end_date" value="<?= htmlspecialchars($editEnr['end_date'] ?? '') ?>">
-                        </div>
-                    </div>
-
-                    <div style="display: flex; gap: 0.5rem; margin-top: 1rem;">
-                        <button type="submit" class="btn-submit"><?= $editEnr ? 'Save Changes' : 'Enroll Employee' ?></button>
-                        <?php if ($editEnr): ?>
-                            <a href="benefit_enrollments.php" class="btn-reset" style="text-align: center; text-decoration: none;">Cancel</a>
-                        <?php endif; ?>
-                    </div>
-                </form>
-            </div>
-
-            <!-- Enrollments Log Table Card -->
-            <div class="card">
-                <h3 style="margin-top: 0; color: #2b6cb0;">Active & Past Enrollments</h3>
-                <div class="table-responsive">
-                    <table class="table">
-                        <thead>
-                            <tr>
-                                <th>Employee</th>
-                                <th>Plan & Provider</th>
-                                <th>Coverage Tier</th>
-                                <th>Monthly Cost (Emp / Co)</th>
-                                <th>Effective Dates</th>
-                                <th>Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <?php if (!empty($enrollments)): ?>
-                                <?php foreach ($enrollments as $enr): ?>
-                                    <tr>
-                                        <td>
-                                            <strong><?= htmlspecialchars($enr['first_name'] . ' ' . $enr['last_name']) ?></strong>
-                                        </td>
-                                        <td>
-                                            <strong><?= htmlspecialchars($enr['plan_name']) ?></strong><br>
-                                            <small style="color: #718096;"><?= htmlspecialchars($enr['provider_name']) ?></small>
-                                        </td>
-                                        <td><?= htmlspecialchars(ucwords($enr['coverage_tier'])) ?></td>
-                                        <td>
-                                            $<?= number_format($enr['employee_contribution'], 2) ?> / 
-                                            $<?= number_format($enr['employer_contribution'], 2) ?>
-                                        </td>
-                                        <td>
-                                            <?= date('M j, Y', strtotime($enr['start_date'])) ?> – 
-                                            <?= $enr['end_date'] ? date('M j, Y', strtotime($enr['end_date'])) : 'Present' ?>
-                                        </td>
-                                        <td>
-                                            <div style="display: flex; gap: 0.5rem; align-items: center;">
-                                                <a href="benefit_enrollments.php?edit_id=<?= $enr['enrollment_id'] ?>" class="btn-reset" style="font-size: 0.8rem; padding: 0.25rem 0.6rem; text-decoration: none;">Edit</a>
-                                                <form method="POST" action="benefit_enrollments.php" onsubmit="return confirm('Delete this enrollment record?');" style="margin: 0;">
-                                                    <?= csrfField() ?>
-                                                    <input type="hidden" name="action" value="delete">
-                                                    <input type="hidden" name="enrollment_id" value="<?= $enr['enrollment_id'] ?>">
-                                                    <button type="submit" style="background: #e53e3e; color: white; border: none; padding: 0.25rem 0.6rem; border-radius: 4px; font-size: 0.8rem; cursor: pointer;">Remove</button>
-                                                </form>
-                                            </div>
-                                        </td>
-                                    </tr>
-                                <?php endforeach; ?>
-                            <?php else: ?>
-                                <tr>
-                                    <td colspan="6" style="text-align: center; color: #a0aec0;">No active benefit enrollments recorded.</td>
-                                </tr>
-                            <?php endif; ?>
-                        </tbody>
-                    </table>
+                <div class="field-group">
+                    <label for="plan_id" class="field-label">Benefit Plan *</label>
+                    <select id="plan_id" name="plan_id" required class="field-control">
+                        <option value="">-- Select Benefit Plan --</option>
+                        <?php foreach ($plansList as $p): ?>
+                            <option value="<?= $p['plan_id'] ?>" <?= ($editEnr['plan_id'] ?? '') == $p['plan_id'] ? 'selected' : '' ?>>
+                                <?= htmlspecialchars($p['plan_name']) ?> (<?= htmlspecialchars($p['provider_name']) ?>)
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
                 </div>
             </div>
+
+            <div class="field-group">
+                <label for="coverage_tier" class="field-label">Coverage Tier *</label>
+                <select id="coverage_tier" name="coverage_tier" required class="field-control">
+                    <option value="individual" <?= ($editEnr['coverage_tier'] ?? 'individual') === 'individual' ? 'selected' : '' ?>>Individual Only</option>
+                    <option value="spouse" <?= ($editEnr['coverage_tier'] ?? '') === 'spouse' ? 'selected' : '' ?>>Individual + Spouse</option>
+                    <option value="family" <?= ($editEnr['coverage_tier'] ?? '') === 'family' ? 'selected' : '' ?>>Full Family</option>
+                </select>
+            </div>
+
+            <div class="benefits-two-col">
+                <div class="field-group">
+                    <label for="employee_contribution" class="field-label">Employee Cost ($/mo)</label>
+                    <input type="number" step="0.01" id="employee_contribution" name="employee_contribution" value="<?= htmlspecialchars($editEnr['employee_contribution'] ?? '0.00') ?>" class="field-control">
+                </div>
+                <div class="field-group">
+                    <label for="employer_contribution" class="field-label">Employer Cost ($/mo)</label>
+                    <input type="number" step="0.01" id="employer_contribution" name="employer_contribution" value="<?= htmlspecialchars($editEnr['employer_contribution'] ?? '0.00') ?>" class="field-control">
+                </div>
+            </div>
+
+            <div class="benefits-two-col">
+                <div class="field-group">
+                    <label for="start_date" class="field-label">Enrollment Start *</label>
+                    <input type="date" id="start_date" name="start_date" required value="<?= htmlspecialchars($editEnr['start_date'] ?? date('Y-m-d')) ?>" class="field-control">
+                </div>
+                <div class="field-group">
+                    <label for="end_date" class="field-label">End Date (Optional)</label>
+                    <input type="date" id="end_date" name="end_date" value="<?= htmlspecialchars($editEnr['end_date'] ?? '') ?>" class="field-control">
+                </div>
+            </div>
+
+            <div class="benefits-form-actions">
+                <button type="submit" class="btn"><?= $editEnr ? 'Save Changes' : 'Enroll Employee' ?></button>
+                <?php if ($editEnr): ?>
+                    <a href="benefit_enrollments.php" class="btn btn--secondary">Cancel</a>
+                <?php endif; ?>
+            </div>
+        </form>
+    </div>
+
+    <!-- Enrollments Log Table Card -->
+    <div class="card">
+        <div class="card-head">
+            <h3>Active &amp; Past Enrollments</h3>
         </div>
 
+        <div class="table-responsive mobile-card-table-wrap">
+            <table class="mobile-card-table">
+                <thead>
+                    <tr>
+                        <th>Employee</th>
+                        <th>Plan &amp; Provider</th>
+                        <th>Coverage Tier</th>
+                        <th>Monthly Cost (Emp / Co)</th>
+                        <th>Effective Dates</th>
+                        <th class="col-actions-right">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php if (!empty($enrollments)): ?>
+                        <?php foreach ($enrollments as $enr): ?>
+                            <tr>
+                                <td data-label="Employee" class="mobile-card-primary">
+                                    <strong><?= htmlspecialchars($enr['first_name'] . ' ' . $enr['last_name']) ?></strong>
+                                </td>
+                                <td data-label="Plan &amp; Provider">
+                                    <strong><?= htmlspecialchars($enr['plan_name']) ?></strong>
+                                    <span class="benefits-subtext"><?= htmlspecialchars($enr['provider_name']) ?></span>
+                                </td>
+                                <td data-label="Coverage Tier"><?= htmlspecialchars(ucwords($enr['coverage_tier'])) ?></td>
+                                <td data-label="Monthly Cost (Emp / Co)">
+                                    $<?= number_format($enr['employee_contribution'], 2) ?> /
+                                    $<?= number_format($enr['employer_contribution'], 2) ?>
+                                </td>
+                                <td data-label="Effective Dates">
+                                    <?= date('M j, Y', strtotime($enr['start_date'])) ?> &ndash;
+                                    <?= $enr['end_date'] ? date('M j, Y', strtotime($enr['end_date'])) : 'Present' ?>
+                                </td>
+                                <td data-label="Actions" class="col-actions-right">
+                                    <div class="action-btn-group">
+                                        <a href="benefit_enrollments.php?edit_id=<?= $enr['enrollment_id'] ?>" class="btn btn--secondary btn--sm">Edit</a>
+                                        <form method="POST" action="benefit_enrollments.php" onsubmit="return confirm('Delete this enrollment record?');" class="inline-form">
+                                            <?= csrfField() ?>
+                                            <input type="hidden" name="action" value="delete">
+                                            <input type="hidden" name="enrollment_id" value="<?= $enr['enrollment_id'] ?>">
+                                            <button type="submit" class="btn btn--danger btn--sm">Remove</button>
+                                        </form>
+                                    </div>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                    <?php else: ?>
+                        <tr>
+                            <td colspan="6" class="empty-state">No active benefit enrollments recorded.</td>
+                        </tr>
+                    <?php endif; ?>
+                </tbody>
+            </table>
+        </div>
     </div>
 </div>
 

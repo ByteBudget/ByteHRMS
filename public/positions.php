@@ -8,7 +8,7 @@ if (!hasRole('admin')) {
     http_response_code(403);
     $pageTitle = 'Access Denied';
     require_once __DIR__ . '/../includes/header.php';
-    echo '<div class="container"><div class="alert-danger"><strong>Access Denied:</strong> Admin privileges required.</div></div>';
+    echo '<div class="alert-box alert-box--error"><strong>Access Denied:</strong> Admin privileges required.</div>';
     require_once __DIR__ . '/../includes/footer.php';
     exit;
 }
@@ -118,85 +118,95 @@ $pageTitle = 'Job Positions Management';
 require_once __DIR__ . '/../includes/header.php';
 ?>
 
-<div class="container">
-    <div class="directory-header">
+<div class="settings-page">
+    <div class="page-header">
         <div>
             <h2>Job Positions Management</h2>
-            <p class="subtitle">Configure job titles and salary brackets across the organization.</p>
+            <p class="page-subtitle">Configure job titles and salary brackets across the organization.</p>
         </div>
     </div>
 
-    <div style="display: flex; gap: 2rem; align-items: flex-start; margin-top: 1rem; width: 100%;">
-        <div style="width: 260px; min-width: 260px; flex-shrink: 0;">
-            <?php require_once __DIR__ . '/../includes/settings_sidebar.php'; ?>
-        </div>
+    <div class="settings-layout">
+        <?php require_once __DIR__ . '/../includes/settings_sidebar.php'; ?>
 
-        <div style="flex: 1 1 auto; min-width: 0;">
-            <?php if ($error): ?><div class="alert-danger" style="margin-bottom: 1rem;"><?= htmlspecialchars($error) ?></div><?php endif; ?>
-            <?php if ($success): ?><div class="alert-success" style="margin-bottom: 1rem;"><?= htmlspecialchars($success) ?></div><?php endif; ?>
+        <main class="settings-content">
+            <?php if ($error): ?>
+                <div class="alert-box alert-box--error"><?= htmlspecialchars($error) ?></div>
+            <?php endif; ?>
+            <?php if ($success): ?>
+                <div class="alert-box alert-box--success"><?= htmlspecialchars($success) ?></div>
+            <?php endif; ?>
 
-            <div class="card" style="margin-bottom: 1.5rem;">
-                <h3 style="margin-top: 0; color: #2b6cb0;"><?= $editPos ? 'Edit Job Position' : 'Add New Job Position' ?></h3>
-                <form method="POST" action="positions.php">
+            <div class="card">
+                <div class="card-head">
+                    <h3><?= $editPos ? 'Edit Job Position' : 'Add New Job Position' ?></h3>
+                </div>
+
+                <form method="POST" action="positions.php" class="settings-form">
                     <?= csrfField() ?>
                     <input type="hidden" name="action" value="<?= $editPos ? 'update' : 'create' ?>">
                     <?php if ($editPos): ?>
-                        <input type="hidden" name="position_id" value="<?= $editPos['position_id'] ?>">
+                        <input type="hidden" name="position_id" value="<?= (int)$editPos['position_id'] ?>">
                     <?php endif; ?>
 
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label for="job_title">Job Title *</label>
-                            <input type="text" id="job_title" name="job_title" required value="<?= htmlspecialchars($editPos['job_title'] ?? '') ?>" placeholder="e.g. Senior Software Engineer">
+                    <div class="settings-three-col">
+                        <div class="field-group">
+                            <label for="job_title" class="field-label">Job Title *</label>
+                            <input type="text" id="job_title" name="job_title" required value="<?= htmlspecialchars($editPos['job_title'] ?? '') ?>" placeholder="e.g. Senior Software Engineer" class="field-control">
                         </div>
-                        <div class="form-group">
-                            <label for="min_salary">Minimum Salary ($)</label>
-                            <input type="number" step="0.01" id="min_salary" name="min_salary" value="<?= htmlspecialchars($editPos['min_salary'] ?? '0.00') ?>">
+                        <div class="field-group">
+                            <label for="min_salary" class="field-label">Minimum Salary ($)</label>
+                            <input type="number" step="0.01" id="min_salary" name="min_salary" value="<?= htmlspecialchars((string)($editPos['min_salary'] ?? '0.00')) ?>" class="field-control">
                         </div>
-                        <div class="form-group">
-                            <label for="max_salary">Maximum Salary ($)</label>
-                            <input type="number" step="0.01" id="max_salary" name="max_salary" value="<?= htmlspecialchars($editPos['max_salary'] ?? '0.00') ?>">
+                        <div class="field-group">
+                            <label for="max_salary" class="field-label">Maximum Salary ($)</label>
+                            <input type="number" step="0.01" id="max_salary" name="max_salary" value="<?= htmlspecialchars((string)($editPos['max_salary'] ?? '0.00')) ?>" class="field-control">
                         </div>
                     </div>
-                    
-                    <div style="display: flex; gap: 0.5rem; margin-top: 1rem;">
-                        <button type="submit" class="btn-submit"><?= $editPos ? 'Save Changes' : 'Save Position' ?></button>
+
+                    <div class="settings-form-actions">
+                        <button type="submit" class="btn"><?= $editPos ? 'Save Changes' : 'Save Position' ?></button>
                         <?php if ($editPos): ?>
-                            <a href="positions.php" class="btn-reset" style="text-decoration: none; text-align: center;">Cancel</a>
+                            <a href="positions.php" class="btn btn--secondary">Cancel</a>
                         <?php endif; ?>
                     </div>
                 </form>
             </div>
 
             <div class="card">
-                <h3 style="margin-top: 0; color: #2b6cb0;">Existing Job Positions</h3>
-                <div class="table-responsive">
-                    <table class="table">
+                <div class="card-head">
+                    <h3>Existing Job Positions</h3>
+                </div>
+
+                <div class="table-responsive mobile-card-table-wrap">
+                    <table class="mobile-card-table">
                         <thead>
                             <tr>
                                 <th>ID</th>
                                 <th>Title</th>
                                 <th>Min Salary</th>
                                 <th>Max Salary</th>
-                                <th>Actions</th>
+                                <th class="col-actions-right">Actions</th>
                             </tr>
                         </thead>
                         <tbody>
                             <?php if (!empty($positions)): ?>
                                 <?php foreach ($positions as $pos): ?>
                                     <tr>
-                                        <td><?= $pos['position_id'] ?></td>
-                                        <td><strong><?= htmlspecialchars($pos['job_title']) ?></strong></td>
-                                        <td>$<?= number_format($pos['min_salary'], 2) ?></td>
-                                        <td>$<?= number_format($pos['max_salary'], 2) ?></td>
-                                        <td>
-                                            <div style="display: flex; gap: 0.5rem; align-items: center;">
-                                                <a href="positions.php?edit_id=<?= $pos['position_id'] ?>" class="btn-reset" style="font-size: 0.8rem; padding: 0.25rem 0.6rem; text-decoration: none;">Edit</a>
-                                                <form method="POST" action="positions.php" onsubmit="return confirm('Are you sure you want to delete this position?');" style="margin: 0;">
+                                        <td data-label="ID"><?= (int)$pos['position_id'] ?></td>
+                                        <td data-label="Title" class="mobile-card-primary">
+                                            <strong><?= htmlspecialchars($pos['job_title']) ?></strong>
+                                        </td>
+                                        <td data-label="Min Salary">$<?= number_format((float)$pos['min_salary'], 2) ?></td>
+                                        <td data-label="Max Salary">$<?= number_format((float)$pos['max_salary'], 2) ?></td>
+                                        <td data-label="Actions" class="col-actions-right">
+                                            <div class="action-btn-group">
+                                                <a href="positions.php?edit_id=<?= (int)$pos['position_id'] ?>" class="btn btn--secondary btn--sm">Edit</a>
+                                                <form method="POST" action="positions.php" onsubmit="return confirm('Are you sure you want to delete this position?');" class="inline-form">
                                                     <?= csrfField() ?>
                                                     <input type="hidden" name="action" value="delete">
-                                                    <input type="hidden" name="position_id" value="<?= $pos['position_id'] ?>">
-                                                    <button type="submit" style="background: #e53e3e; color: white; border: none; padding: 0.25rem 0.6rem; border-radius: 4px; font-size: 0.8rem; cursor: pointer;">Delete</button>
+                                                    <input type="hidden" name="position_id" value="<?= (int)$pos['position_id'] ?>">
+                                                    <button type="submit" class="btn btn--danger btn--sm">Delete</button>
                                                 </form>
                                             </div>
                                         </td>
@@ -204,14 +214,14 @@ require_once __DIR__ . '/../includes/header.php';
                                 <?php endforeach; ?>
                             <?php else: ?>
                                 <tr>
-                                    <td colspan="5" style="text-align: center; color: #a0aec0;">No job positions configured yet.</td>
+                                    <td colspan="5" class="empty-state">No job positions configured yet.</td>
                                 </tr>
                             <?php endif; ?>
                         </tbody>
                     </table>
                 </div>
             </div>
-        </div>
+        </main>
     </div>
 </div>
 

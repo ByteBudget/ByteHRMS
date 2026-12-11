@@ -8,7 +8,7 @@ if (!hasRole('admin')) {
     http_response_code(403);
     $pageTitle = 'Access Denied';
     require_once __DIR__ . '/../includes/header.php';
-    echo '<div class="container"><div class="alert-danger"><strong>Access Denied:</strong> Admin privileges required.</div></div>';
+    echo '<div class="alert-box alert-box--error"><strong>Access Denied:</strong> Admin privileges required.</div>';
     require_once __DIR__ . '/../includes/footer.php';
     exit;
 }
@@ -114,9 +114,9 @@ if ($editId) {
 }
 
 $departments = $pdo->query('
-    SELECT d.*, p.department_name AS parent_name 
-    FROM departments d 
-    LEFT JOIN departments p ON d.parent_department_id = p.department_id 
+    SELECT d.*, p.department_name AS parent_name
+    FROM departments d
+    LEFT JOIN departments p ON d.parent_department_id = p.department_id
     ORDER BY d.department_name ASC
 ')->fetchAll();
 
@@ -124,87 +124,97 @@ $pageTitle = 'Departments Management';
 require_once __DIR__ . '/../includes/header.php';
 ?>
 
-<div class="container">
-    <div class="directory-header">
+<div class="settings-page">
+    <div class="page-header">
         <div>
             <h2>Departments Management</h2>
-            <p class="subtitle">Structure and manage organizational departments and reporting hierarchies.</p>
+            <p class="page-subtitle">Structure and manage organizational departments and reporting hierarchies.</p>
         </div>
     </div>
 
-    <div style="display: flex; gap: 2rem; align-items: flex-start; margin-top: 1rem; width: 100%;">
-        <div style="width: 260px; min-width: 260px; flex-shrink: 0;">
-            <?php require_once __DIR__ . '/../includes/settings_sidebar.php'; ?>
-        </div>
+    <div class="settings-layout">
+        <?php require_once __DIR__ . '/../includes/settings_sidebar.php'; ?>
 
-        <div style="flex: 1 1 auto; min-width: 0;">
-            <?php if ($error): ?><div class="alert-danger" style="margin-bottom: 1rem;"><?= htmlspecialchars($error) ?></div><?php endif; ?>
-            <?php if ($success): ?><div class="alert-success" style="margin-bottom: 1rem;"><?= htmlspecialchars($success) ?></div><?php endif; ?>
+        <main class="settings-content">
+            <?php if ($error): ?>
+                <div class="alert-box alert-box--error"><?= htmlspecialchars($error) ?></div>
+            <?php endif; ?>
+            <?php if ($success): ?>
+                <div class="alert-box alert-box--success"><?= htmlspecialchars($success) ?></div>
+            <?php endif; ?>
 
-            <div class="card" style="margin-bottom: 1.5rem;">
-                <h3 style="margin-top: 0; color: #2b6cb0;"><?= $editDept ? 'Edit Department' : 'Add Department' ?></h3>
-                <form method="POST" action="departments.php">
+            <div class="card">
+                <div class="card-head">
+                    <h3><?= $editDept ? 'Edit Department' : 'Add Department' ?></h3>
+                </div>
+
+                <form method="POST" action="departments.php" class="settings-form">
                     <?= csrfField() ?>
                     <input type="hidden" name="action" value="<?= $editDept ? 'update' : 'create' ?>">
                     <?php if ($editDept): ?>
-                        <input type="hidden" name="department_id" value="<?= $editDept['department_id'] ?>">
+                        <input type="hidden" name="department_id" value="<?= (int)$editDept['department_id'] ?>">
                     <?php endif; ?>
 
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label for="department_name">Department Name *</label>
-                            <input type="text" id="department_name" name="department_name" required value="<?= htmlspecialchars($editDept['department_name'] ?? '') ?>" placeholder="e.g. Engineering">
+                    <div class="settings-two-col">
+                        <div class="field-group">
+                            <label for="department_name" class="field-label">Department Name *</label>
+                            <input type="text" id="department_name" name="department_name" required value="<?= htmlspecialchars($editDept['department_name'] ?? '') ?>" placeholder="e.g. Engineering" class="field-control">
                         </div>
-                        <div class="form-group">
-                            <label for="parent_department_id">Parent Department (Optional)</label>
-                            <select id="parent_department_id" name="parent_department_id">
+                        <div class="field-group">
+                            <label for="parent_department_id" class="field-label">Parent Department (Optional)</label>
+                            <select id="parent_department_id" name="parent_department_id" class="field-control">
                                 <option value="">-- None (Top Level) --</option>
                                 <?php foreach ($departments as $d): ?>
                                     <?php if ($editDept && $d['department_id'] == $editDept['department_id']) continue; ?>
-                                    <option value="<?= $d['department_id'] ?>" <?= ($editDept && $editDept['parent_department_id'] == $d['department_id']) ? 'selected' : '' ?>>
+                                    <option value="<?= (int)$d['department_id'] ?>" <?= ($editDept && $editDept['parent_department_id'] == $d['department_id']) ? 'selected' : '' ?>>
                                         <?= htmlspecialchars($d['department_name']) ?>
                                     </option>
                                 <?php endforeach; ?>
                             </select>
                         </div>
                     </div>
-                    
-                    <div style="display: flex; gap: 0.5rem; margin-top: 1rem;">
-                        <button type="submit" class="btn-submit"><?= $editDept ? 'Save Changes' : 'Create Department' ?></button>
+
+                    <div class="settings-form-actions">
+                        <button type="submit" class="btn"><?= $editDept ? 'Save Changes' : 'Create Department' ?></button>
                         <?php if ($editDept): ?>
-                            <a href="departments.php" class="btn-reset" style="text-align: center; text-decoration: none;">Cancel</a>
+                            <a href="departments.php" class="btn btn--secondary">Cancel</a>
                         <?php endif; ?>
                     </div>
                 </form>
             </div>
 
             <div class="card">
-                <h3 style="margin-top: 0; color: #2b6cb0;">Department Directory</h3>
-                <div class="table-responsive">
-                    <table class="table">
+                <div class="card-head">
+                    <h3>Department Directory</h3>
+                </div>
+
+                <div class="table-responsive mobile-card-table-wrap">
+                    <table class="mobile-card-table">
                         <thead>
                             <tr>
                                 <th>ID</th>
                                 <th>Department Name</th>
                                 <th>Parent Department</th>
-                                <th>Actions</th>
+                                <th class="col-actions-right">Actions</th>
                             </tr>
                         </thead>
                         <tbody>
                             <?php if (!empty($departments)): ?>
                                 <?php foreach ($departments as $dept): ?>
                                     <tr>
-                                        <td><?= $dept['department_id'] ?></td>
-                                        <td><strong><?= htmlspecialchars($dept['department_name']) ?></strong></td>
-                                        <td><?= htmlspecialchars($dept['parent_name'] ?? '—') ?></td>
-                                        <td>
-                                            <div style="display: flex; gap: 0.5rem; align-items: center;">
-                                                <a href="departments.php?edit_id=<?= $dept['department_id'] ?>" class="btn-reset" style="font-size: 0.8rem; padding: 0.25rem 0.6rem; text-decoration: none;">Edit</a>
-                                                <form method="POST" action="departments.php" onsubmit="return confirm('Are you sure you want to delete this department?');" style="margin: 0;">
+                                        <td data-label="ID"><?= (int)$dept['department_id'] ?></td>
+                                        <td data-label="Department Name" class="mobile-card-primary">
+                                            <strong><?= htmlspecialchars($dept['department_name']) ?></strong>
+                                        </td>
+                                        <td data-label="Parent Department"><?= htmlspecialchars($dept['parent_name'] ?? '—') ?></td>
+                                        <td data-label="Actions" class="col-actions-right">
+                                            <div class="action-btn-group">
+                                                <a href="departments.php?edit_id=<?= (int)$dept['department_id'] ?>" class="btn btn--secondary btn--sm">Edit</a>
+                                                <form method="POST" action="departments.php" onsubmit="return confirm('Are you sure you want to delete this department?');" class="inline-form">
                                                     <?= csrfField() ?>
                                                     <input type="hidden" name="action" value="delete">
-                                                    <input type="hidden" name="department_id" value="<?= $dept['department_id'] ?>">
-                                                    <button type="submit" style="background: #e53e3e; color: white; border: none; padding: 0.25rem 0.6rem; border-radius: 4px; font-size: 0.8rem; cursor: pointer;">Delete</button>
+                                                    <input type="hidden" name="department_id" value="<?= (int)$dept['department_id'] ?>">
+                                                    <button type="submit" class="btn btn--danger btn--sm">Delete</button>
                                                 </form>
                                             </div>
                                         </td>
@@ -212,14 +222,14 @@ require_once __DIR__ . '/../includes/header.php';
                                 <?php endforeach; ?>
                             <?php else: ?>
                                 <tr>
-                                    <td colspan="4" style="text-align: center; color: #a0aec0;">No departments configured yet.</td>
+                                    <td colspan="4" class="empty-state">No departments configured yet.</td>
                                 </tr>
                             <?php endif; ?>
                         </tbody>
                     </table>
                 </div>
             </div>
-        </div>
+        </main>
     </div>
 </div>
 

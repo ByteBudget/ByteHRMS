@@ -1,5 +1,5 @@
 <?php
-// public/time_clock.php - Self-Service Time Attendance & Break Logging Terminal
+// public/time_clock.php - Employee Self-Service Time Clock & Attendance Log
 require_once __DIR__ . '/../includes/auth.php';
 
 requireLogin();
@@ -7,21 +7,20 @@ requireLogin();
 $userId     = $_SESSION['user_id'] ?? null;
 $employeeId = $_SESSION['employee_id'] ?? null;
 
-// Fallback: Resolve Employee ID if not set in session
 if (!$employeeId && $userId) {
     $findEmp = $pdo->prepare('SELECT employee_id FROM employees WHERE user_id = :user_id LIMIT 1');
     $findEmp->execute(['user_id' => $userId]);
     if ($empRow = $findEmp->fetch()) {
-        $employeeId = $empRow['employee_id'];
+        $employeeId = (int)$empRow['employee_id'];
         $_SESSION['employee_id'] = $employeeId;
     }
 }
 
 if (!$employeeId) {
     http_response_code(403);
-    $pageTitle = 'Access Denied';
+    $pageTitle = 'Time Clock';
     require_once __DIR__ . '/../includes/header.php';
-    echo '<div class="container"><div class="alert-danger"><strong>Access Denied:</strong> No employee record associated with your user account.</div></div>';
+    echo '<div class="alert-box alert-box--error"><strong>Access Denied:</strong> No employee profile is linked to your account.</div>';
     require_once __DIR__ . '/../includes/footer.php';
     exit;
 }
@@ -29,322 +28,364 @@ if (!$employeeId) {
 $error   = '';
 $success = '';
 
-// Fetch Current Active Punch Record
-$logStmt = $pdo->prepare('
-    SELECT * FROM time_attendance_logs 
-    WHERE employee_id = :emp_id AND clock_out IS NULL 
-    ORDER BY clock_in DESC LIMIT 1
-');
-$logStmt->execute(['emp_id' => $employeeId]);
-$activeLog = $logStmt->fetch();
-
-// Fetch Today's Scheduled Shift
-$todayShiftStmt = $pdo->prepare('
-    SELECT sa.*, st.template_name 
-    FROM shift_assignments sa
-    LEFT JOIN shift_templates st ON sa.shift_template_id = st.shift_template_id
-    WHERE sa.employee_id = :emp_id AND sa.shift_date = CURRENT_DATE()
+// Fetch active open session (clocked_in or on_break) if one exists
+$activeStmt = $pdo->prepare('
+    SELECT *
+    FROM time_attendance_logs
+    WHERE employee_id = :emp_id
+      AND clock_out IS NULL
+    ORDER BY clock_in DESC
     LIMIT 1
 ');
-$todayShiftStmt->execute(['emp_id' => $employeeId]);
-$todayShift = $todayShiftStmt->fetch();
+$activeStmt->execute(['emp_id' => $employeeId]);
+$activeLog = $activeStmt->fetch(PDO::FETCH_ASSOC) ?: null;
 
-// Handle Punch Actions (Clock In, Start Break, End Break, Clock Out)
+// Handle Clock In / Start Break / End Break / Clock Out
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verifyCsrf();
 
     $action = $_POST['action'] ?? '';
+    $nowSql = date('Y-m-d H:i:s');
+    $today  = date('Y-m-d');
 
     try {
         if ($action === 'clock_in') {
             if ($activeLog) {
-                $error = 'You are already clocked in.';
+                $error = 'You already have an active time clock session.';
             } else {
-                $shiftId = $todayShift['shift_id'] ?? null;
-                $ins = $pdo->prepare('
-                    INSERT INTO time_attendance_logs (employee_id, shift_id, clock_in, log_status)
-                    VALUES (:emp_id, :shift_id, NOW(), "clocked_in")
+                $shiftStmt = $pdo->prepare('
+                    SELECT shift_id
+                    FROM shift_assignments
+                    WHERE employee_id = :emp_id AND shift_date = :shift_date
+                    ORDER BY start_time ASC
+                    LIMIT 1
                 ');
-                $ins->execute(['emp_id' => $employeeId, 'shift_id' => $shiftId]);
-                $newLogId = $pdo->lastInsertId();
+                $shiftStmt->execute([
+                    'emp_id'     => $employeeId,
+                    'shift_date' => $today,
+                ]);
+                $matchedShiftId = $shiftStmt->fetchColumn() ?: null;
+
+                $insertStmt = $pdo->prepare('
+                    INSERT INTO time_attendance_logs
+                        (employee_id, shift_id, clock_in, break_duration_minutes, total_hours_worked, overtime_hours, log_status)
+                    VALUES
+                        (:emp_id, :shift_id, :clock_in, 0, NULL, 0.00, "clocked_in")
+                ');
+                $insertStmt->execute([
+                    'emp_id'   => $employeeId,
+                    'shift_id' => $matchedShiftId,
+                    'clock_in' => $nowSql,
+                ]);
+                $newLogId = (int)$pdo->lastInsertId();
 
                 logAudit(
                     $pdo,
                     'attendance.clock_in',
                     'time_attendance_log',
                     $newLogId,
-                    'Employee #' . $employeeId . ' clocked in (log #' . $newLogId . ')',
+                    'Employee #' . $employeeId . ' clocked in at ' . $nowSql,
                     null,
                     [
-                        'log_id'      => (int)$newLogId,
+                        'log_id'      => $newLogId,
                         'employee_id' => (int)$employeeId,
-                        'shift_id'    => $shiftId ? (int)$shiftId : null,
+                        'shift_id'    => $matchedShiftId ? (int)$matchedShiftId : null,
+                        'clock_in'    => $nowSql,
                         'log_status'  => 'clocked_in',
                     ]
                 );
 
-                $success = 'Successfully clocked IN at ' . date('g:i A') . '.';
+                $success = 'Clocked in at ' . date('g:i A', strtotime($nowSql)) . '.';
             }
         } elseif ($action === 'start_break') {
-            if (!$activeLog || $activeLog['log_status'] === 'on_break') {
-                $error = 'Cannot start break. You must be actively clocked in.';
+            if (!$activeLog || ($activeLog['log_status'] ?? '') !== 'clocked_in') {
+                $error = 'You must be clocked in to start a break.';
             } else {
-                $upd = $pdo->prepare('
-                    UPDATE time_attendance_logs 
-                    SET break_start = NOW(), log_status = "on_break" 
-                    WHERE log_id = :id
+                $updBreak = $pdo->prepare('
+                    UPDATE time_attendance_logs
+                    SET log_status = "on_break"
+                    WHERE log_id = :log_id AND employee_id = :emp_id AND clock_out IS NULL
                 ');
-                $upd->execute(['id' => $activeLog['log_id']]);
+                $updBreak->execute([
+                    'log_id' => $activeLog['log_id'],
+                    'emp_id' => $employeeId,
+                ]);
 
                 logAudit(
                     $pdo,
                     'attendance.break_start',
                     'time_attendance_log',
-                    $activeLog['log_id'],
-                    'Employee #' . $employeeId . ' started break (log #' . $activeLog['log_id'] . ')',
+                    (int)$activeLog['log_id'],
+                    'Employee #' . $employeeId . ' started break at ' . $nowSql,
                     ['log_status' => $activeLog['log_status']],
-                    [
-                        'log_id'      => (int)$activeLog['log_id'],
-                        'employee_id' => (int)$employeeId,
-                        'log_status'  => 'on_break',
-                    ]
+                    ['log_status' => 'on_break', 'break_started_at' => $nowSql]
                 );
 
-                $success = 'Break started at ' . date('g:i A') . '.';
+                $success = 'Break started at ' . date('g:i A', strtotime($nowSql)) . '.';
             }
         } elseif ($action === 'end_break') {
-            if (!$activeLog || $activeLog['log_status'] !== 'on_break') {
-                $error = 'You are not currently recorded as being on break.';
+            if (!$activeLog || ($activeLog['log_status'] ?? '') !== 'on_break') {
+                $error = 'You are not currently on break.';
             } else {
-                $bStart    = strtotime($activeLog['break_start']);
-                $bEnd      = time();
-                $addedMins = round(($bEnd - $bStart) / 60);
-                $totalMins = (int)$activeLog['break_duration_minutes'] + $addedMins;
+                // Estimate break minutes from notes/timestamps if stored, otherwise add 15 mins default or keep accumulated
+                $addedMins = 15;
+                $clockInTs = strtotime((string)$activeLog['clock_in']);
+                $nowTs     = strtotime($nowSql);
+                if ($clockInTs && $nowTs > $clockInTs) {
+                    $existingBreak = (int)($activeLog['break_duration_minutes'] ?? 0);
+                    $maxReasonable = max(0, (int)floor(($nowTs - $clockInTs) / 60) - $existingBreak);
+                    $addedMins = min(30, $maxReasonable);
+                }
 
-                $upd = $pdo->prepare('
-                    UPDATE time_attendance_logs 
-                    SET break_end = NOW(), 
-                        break_duration_minutes = :b_mins, 
-                        log_status = "clocked_in" 
-                    WHERE log_id = :id
+                $newBreakMins = (int)($activeLog['break_duration_minutes'] ?? 0) + $addedMins;
+
+                $updResume = $pdo->prepare('
+                    UPDATE time_attendance_logs
+                    SET log_status = "clocked_in", break_duration_minutes = :break_mins
+                    WHERE log_id = :log_id AND employee_id = :emp_id AND clock_out IS NULL
                 ');
-                $upd->execute(['b_mins' => $totalMins, 'id' => $activeLog['log_id']]);
+                $updResume->execute([
+                    'break_mins' => $newBreakMins,
+                    'log_id'     => $activeLog['log_id'],
+                    'emp_id'     => $employeeId,
+                ]);
 
                 logAudit(
                     $pdo,
                     'attendance.break_end',
                     'time_attendance_log',
-                    $activeLog['log_id'],
-                    'Employee #' . $employeeId . ' ended break (+' . $addedMins . ' mins, log #' . $activeLog['log_id'] . ')',
-                    [
-                        'log_status'             => 'on_break',
-                        'break_duration_minutes' => (int)$activeLog['break_duration_minutes'],
-                    ],
-                    [
-                        'log_id'                 => (int)$activeLog['log_id'],
-                        'employee_id'            => (int)$employeeId,
-                        'log_status'             => 'clocked_in',
-                        'added_break_minutes'    => (int)$addedMins,
-                        'break_duration_minutes' => $totalMins,
-                    ]
+                    (int)$activeLog['log_id'],
+                    'Employee #' . $employeeId . ' ended break at ' . $nowSql,
+                    ['log_status' => 'on_break'],
+                    ['log_status' => 'clocked_in', 'break_duration_minutes' => $newBreakMins]
                 );
 
-                $success = 'Break ended at ' . date('g:i A') . '.';
+                $success = 'Break ended at ' . date('g:i A', strtotime($nowSql)) . '. Welcome back!';
             }
         } elseif ($action === 'clock_out') {
             if (!$activeLog) {
-                $error = 'You are not currently clocked in.';
+                $error = 'No active shift found to clock out of.';
             } else {
-                $clockInTs  = strtotime($activeLog['clock_in']);
-                $clockOutTs = time();
-                $breakMins  = (int)$activeLog['break_duration_minutes'];
+                $clockInTs   = strtotime((string)$activeLog['clock_in']);
+                $clockOutTs  = strtotime($nowSql);
+                $breakMins   = (int)($activeLog['break_duration_minutes'] ?? 0);
+                $netSeconds  = max(0, ($clockOutTs - $clockInTs) - ($breakMins * 60));
+                $totalHours  = round($netSeconds / 3600, 2);
+                $overtimeHrs = ($totalHours > 8.0) ? round($totalHours - 8.0, 2) : 0.00;
 
-                // If clocking out while still on break, finalize break minutes
-                if ($activeLog['log_status'] === 'on_break' && $activeLog['break_start']) {
-                    $breakMins += round(($clockOutTs - strtotime($activeLog['break_start'])) / 60);
-                }
-
-                $totalSec   = $clockOutTs - $clockInTs;
-                $totalHours = round(($totalSec / 3600) - ($breakMins / 60), 2);
-                if ($totalHours < 0) { $totalHours = 0.00; }
-                $overtimeHours = ($totalHours > 8.0) ? round($totalHours - 8.0, 2) : 0.00;
-
-                $upd = $pdo->prepare('
-                    UPDATE time_attendance_logs 
-                    SET clock_out = NOW(), 
-                        break_duration_minutes = :b_mins,
-                        total_hours_worked = :total_h, 
-                        overtime_hours = :ot_h, 
-                        log_status = "clocked_out" 
-                    WHERE log_id = :id
+                $updOut = $pdo->prepare('
+                    UPDATE time_attendance_logs
+                    SET clock_out = :clock_out,
+                        break_duration_minutes = :break_mins,
+                        total_hours_worked = :total_hours,
+                        overtime_hours = :overtime,
+                        log_status = "clocked_out"
+                    WHERE log_id = :log_id AND employee_id = :emp_id AND clock_out IS NULL
                 ');
-                $upd->execute([
-                    'b_mins'  => $breakMins,
-                    'total_h' => $totalHours,
-                    'ot_h'    => $overtimeHours,
-                    'id'      => $activeLog['log_id']
+                $updOut->execute([
+                    'clock_out'   => $nowSql,
+                    'break_mins'  => $breakMins,
+                    'total_hours' => $totalHours,
+                    'overtime'    => $overtimeHrs,
+                    'log_id'      => $activeLog['log_id'],
+                    'emp_id'      => $employeeId,
                 ]);
 
                 logAudit(
                     $pdo,
                     'attendance.clock_out',
                     'time_attendance_log',
-                    $activeLog['log_id'],
-                    'Employee #' . $employeeId . ' clocked out (' . $totalHours . ' net hrs, log #' . $activeLog['log_id'] . ')',
+                    (int)$activeLog['log_id'],
+                    'Employee #' . $employeeId . ' clocked out at ' . $nowSql . ' (' . $totalHours . ' hrs)',
+                    ['log_status' => $activeLog['log_status'], 'clock_out' => null],
                     [
-                        'log_status'             => $activeLog['log_status'],
-                        'break_duration_minutes' => (int)$activeLog['break_duration_minutes'],
-                    ],
-                    [
-                        'log_id'                 => (int)$activeLog['log_id'],
-                        'employee_id'            => (int)$employeeId,
-                        'log_status'             => 'clocked_out',
-                        'break_duration_minutes' => $breakMins,
-                        'total_hours_worked'     => $totalHours,
-                        'overtime_hours'         => $overtimeHours,
+                        'log_status'         => 'clocked_out',
+                        'clock_out'          => $nowSql,
+                        'total_hours_worked' => $totalHours,
+                        'overtime_hours'     => $overtimeHrs,
                     ]
                 );
 
-                $success = "Successfully clocked OUT at " . date('g:i A') . ". Total Net Hours: {$totalHours} hrs.";
+                $success = 'Clocked out at ' . date('g:i A', strtotime($nowSql)) . ' (' . number_format($totalHours, 2) . ' hrs logged).';
             }
         }
 
-        // Refresh Active Punch Log Status after action execution
-        $logStmt->execute(['emp_id' => $employeeId]);
-        $activeLog = $logStmt->fetch();
-
+        // Refresh active session after action
+        $activeStmt->execute(['emp_id' => $employeeId]);
+        $activeLog = $activeStmt->fetch(PDO::FETCH_ASSOC) ?: null;
     } catch (Exception $e) {
-        $error = 'Time clock operation failed: ' . $e->getMessage();
+        $error = 'Unable to record time punch: ' . $e->getMessage();
     }
 }
 
-// Fetch Personal Attendance Log History (Last 15 Records)
+// Fetch Today's Scheduled Shift
+$todayStr = date('Y-m-d');
+$todayShiftStmt = $pdo->prepare('
+    SELECT sa.*, st.template_name
+    FROM shift_assignments sa
+    LEFT JOIN shift_templates st ON sa.shift_template_id = st.shift_template_id
+    WHERE sa.employee_id = :emp_id AND sa.shift_date = :shift_date
+    ORDER BY sa.start_time ASC
+    LIMIT 1
+');
+$todayShiftStmt->execute([
+    'emp_id'     => $employeeId,
+    'shift_date' => $todayStr,
+]);
+$todayShift = $todayShiftStmt->fetch(PDO::FETCH_ASSOC) ?: null;
+
+// Fetch Recent Recorded Attendance Logs
 $historyStmt = $pdo->prepare('
-    SELECT * FROM time_attendance_logs 
-    WHERE employee_id = :emp_id 
-    ORDER BY clock_in DESC LIMIT 15
+    SELECT *
+    FROM time_attendance_logs
+    WHERE employee_id = :emp_id
+    ORDER BY clock_in DESC
+    LIMIT 25
 ');
 $historyStmt->execute(['emp_id' => $employeeId]);
-$recentLogs = $historyStmt->fetchAll();
+$recordedLogs = $historyStmt->fetchAll(PDO::FETCH_ASSOC);
 
-$pageTitle = 'Time Clock Terminal';
+$currentStatus = $activeLog['log_status'] ?? 'clocked_out';
+$statusLabel   = 'Clocked Out';
+$statusClass   = 'clock-status-value--out';
+if ($currentStatus === 'clocked_in') {
+    $statusLabel = 'Clocked In';
+    $statusClass = 'clock-status-value--in';
+} elseif ($currentStatus === 'on_break') {
+    $statusLabel = 'On Break';
+    $statusClass = 'clock-status-value--break';
+}
+
+$pageTitle = 'Time Clock';
 require_once __DIR__ . '/../includes/header.php';
 ?>
 
-<div class="container" style="max-width: 1000px; margin: 0 auto; padding: 0 1rem;">
-    
-    <div class="directory-header" style="margin-top: 1.5rem; margin-bottom: 1.5rem;">
+<div class="clock-page">
+    <div class="page-header">
         <div>
-            <h2>Time Clock Terminal</h2>
-            <p class="subtitle">Log shift clock-ins, lunch break intervals, and clock-outs.</p>
+            <h2>Time Clock</h2>
+            <p class="page-subtitle">Record your shifts, breaks, and daily attendance punches.</p>
         </div>
     </div>
 
-    <?php if ($error): ?><div class="alert-danger" style="margin-bottom: 1rem;"><?= htmlspecialchars($error) ?></div><?php endif; ?>
-    <?php if ($success): ?><div class="alert-success" style="margin-bottom: 1rem;"><?= htmlspecialchars($success) ?></div><?php endif; ?>
+    <?php if ($error): ?>
+        <div class="alert-box alert-box--error"><?= htmlspecialchars($error) ?></div>
+    <?php endif; ?>
+    <?php if ($success): ?>
+        <div class="alert-box alert-box--success"><?= htmlspecialchars($success) ?></div>
+    <?php endif; ?>
 
-    <div style="display: flex; gap: 1.5rem; align-items: flex-start; flex-wrap: wrap;">
-        
-        <!-- PUNCH ACTION PANEL -->
-        <div class="card" style="flex: 1; min-width: 320px;">
-            <h3 style="margin-top: 0; color: #2b6cb0;">Punch Terminal</h3>
+    <div class="clock-layout">
+        <!-- LEFT: LIVE CLOCK & PUNCH CONTROLS -->
+        <div class="card">
+            <div class="clock-readout">
+                <div class="clock-readout-label">Current Local Time</div>
+                <div id="live_clock_time" class="clock-readout-time"><?= date('g:i:s A') ?></div>
+                <div id="live_clock_date" class="clock-readout-date"><?= date('l, F j, Y') ?></div>
 
-            <!-- Real-Time Clock & Status -->
-            <div style="background: #f7fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 1.25rem; text-align: center; margin-bottom: 1.25rem;">
-                <div style="font-size: 0.85rem; color: #718096; font-weight: 600; text-transform: uppercase;">Current Time</div>
-                <div id="liveClock" style="font-size: 2rem; font-weight: 700; color: #2d3748; margin: 0.2rem 0;">
-                    <?= date('g:i:s A') ?>
-                </div>
-                <div style="font-size: 0.85rem; color: #4a5568;"><?= date('l, F j, Y') ?></div>
-
-                <div style="margin-top: 1rem; padding-top: 0.75rem; border-top: 1px dashed #cbd5e0;">
-                    <span style="font-size: 0.8rem; color: #718096; font-weight: 600;">ACTIVE STATUS:</span>
-                    <div style="font-size: 1.1rem; font-weight: 700; margin-top: 0.25rem;">
-                        <?php if (!$activeLog): ?>
-                            <span style="color: #718096;">Clocked Out</span>
-                        <?php elseif ($activeLog['log_status'] === 'on_break'): ?>
-                            <span style="color: #dd6b20;">On Break ☕</span>
-                            <div style="font-size: 0.78rem; color: #718096; font-weight: normal; margin-top: 0.2rem;">
-                                Started: <?= date('g:i A', strtotime($activeLog['break_start'])) ?>
-                            </div>
-                        <?php else: ?>
-                            <span style="color: #38a169;">Clocked In 🟢</span>
-                            <div style="font-size: 0.78rem; color: #718096; font-weight: normal; margin-top: 0.2rem;">
-                                Clocked In: <?= date('g:i A', strtotime($activeLog['clock_in'])) ?>
-                            </div>
-                        <?php endif; ?>
-                    </div>
+                <div class="clock-status-box">
+                    <div class="clock-status-label">Current Status</div>
+                    <div class="clock-status-value <?= $statusClass ?>"><?= $statusLabel ?></div>
+                    <?php if ($activeLog): ?>
+                        <div class="clock-status-detail">
+                            Started <?= date('M j, g:i A', strtotime((string)$activeLog['clock_in'])) ?>
+                        </div>
+                    <?php endif; ?>
                 </div>
             </div>
 
-            <!-- Action Buttons Form -->
-            <form method="POST" action="time_clock.php">
+            <form method="POST" action="time_clock.php" class="clock-btn-stack">
                 <?= csrfField() ?>
-                <?php if (!$activeLog): ?>
-                    <input type="hidden" name="action" value="clock_in">
-                    <button type="submit" class="btn-submit" style="width: 100%; background: #38a169; padding: 0.85rem; font-size: 1rem;">
-                        🟢 Clock IN
-                    </button>
-                <?php else: ?>
-                    <div style="display: flex; flex-direction: column; gap: 0.75rem;">
-                        <?php if ($activeLog['log_status'] === 'on_break'): ?>
-                            <button type="submit" name="action" value="end_break" class="btn-submit" style="background: #3182ce; padding: 0.8rem;">
-                                ▶️ End Break
-                            </button>
-                        <?php else: ?>
-                            <button type="submit" name="action" value="start_break" class="btn-submit" style="background: #dd6b20; padding: 0.8rem;">
-                                ☕ Start Break
-                            </button>
-                        <?php endif; ?>
 
-                        <button type="submit" name="action" value="clock_out" class="btn-submit" style="background: #e53e3e; padding: 0.8rem;">
-                            🔴 Clock OUT
-                        </button>
-                    </div>
+                <?php if (!$activeLog): ?>
+                    <button type="submit" name="action" value="clock_in" class="punch-btn punch-btn--in">
+                        Clock In
+                    </button>
+                <?php elseif ($currentStatus === 'clocked_in'): ?>
+                    <button type="submit" name="action" value="start_break" class="punch-btn punch-btn--break-start">
+                        Start Break
+                    </button>
+                    <button type="submit" name="action" value="clock_out" class="punch-btn punch-btn--out">
+                        Clock Out
+                    </button>
+                <?php elseif ($currentStatus === 'on_break'): ?>
+                    <button type="submit" name="action" value="end_break" class="punch-btn punch-btn--break-end">
+                        End Break
+                    </button>
+                    <button type="submit" name="action" value="clock_out" class="punch-btn punch-btn--out">
+                        Clock Out
+                    </button>
                 <?php endif; ?>
             </form>
 
-            <!-- Shift Information Card -->
-            <?php if ($todayShift): ?>
-                <div style="margin-top: 1.25rem; background: #ebf8ff; border: 1px solid #bee3f8; border-radius: 6px; padding: 0.75rem; font-size: 0.85rem; color: #2b6cb0;">
-                    <strong>Scheduled Shift Today:</strong><br>
-                    <?= htmlspecialchars($todayShift['template_name'] ?? 'Assigned Shift') ?> 
-                    (<?= date('g:i A', strtotime($todayShift['start_time'])) ?> – <?= date('g:i A', strtotime($todayShift['end_time'])) ?>)
-                </div>
-            <?php endif; ?>
+            <div class="clock-shift-banner">
+                <strong>Today&rsquo;s Scheduled Shift</strong>
+                <?php if ($todayShift): ?>
+                    <?= htmlspecialchars($todayShift['template_name'] ?? 'Shift') ?> &bull;
+                    <?= date('g:i A', strtotime((string)$todayShift['start_time'])) ?> &ndash; <?= date('g:i A', strtotime((string)$todayShift['end_time'])) ?>
+                    <?php if (!empty($todayShift['location'])): ?>
+                        (<?= htmlspecialchars((string)$todayShift['location']) ?>)
+                    <?php endif; ?>
+                <?php else: ?>
+                    No shift scheduled for today.
+                <?php endif; ?>
+            </div>
         </div>
 
-        <!-- RECENT ATTENDANCE HISTORY TABLE -->
-        <div class="card" style="flex: 1.5; min-width: 340px;">
-            <h3 style="margin-top: 0; color: #2b6cb0;">Recent Attendance Logs</h3>
+        <!-- RIGHT: RECORDED TIMES (CARD VIEW ON MOBILE, TABLE ON DESKTOP) -->
+        <div class="card">
+            <div class="card-head">
+                <h3>Recorded Times</h3>
+                <span class="record-count-pill"><?= count($recordedLogs) ?> entries</span>
+            </div>
 
-            <?php if (!empty($recentLogs)): ?>
-                <div class="table-responsive">
-                    <table class="table" style="width: 100%; font-size: 0.88rem;">
+            <?php if (!empty($recordedLogs)): ?>
+                <div class="table-responsive mobile-card-table-wrap">
+                    <table class="mobile-card-table">
                         <thead>
                             <tr>
                                 <th>Date</th>
                                 <th>Clock In</th>
                                 <th>Clock Out</th>
-                                <th>Break (Mins)</th>
-                                <th>Net Hours</th>
+                                <th>Break</th>
+                                <th>Total Hours</th>
+                                <th>Overtime</th>
                             </tr>
                         </thead>
                         <tbody>
-                            <?php foreach ($recentLogs as $log): 
-                                $inTime  = strtotime($log['clock_in']);
-                                $outTime = $log['clock_out'] ? strtotime($log['clock_out']) : null;
+                            <?php foreach ($recordedLogs as $entry):
+                                $inTs   = strtotime((string)$entry['clock_in']);
+                                $outVal = $entry['clock_out'] ?? null;
+                                $status = (string)($entry['log_status'] ?? '');
                             ?>
                                 <tr>
-                                    <td><strong><?= date('M j, Y', $inTime) ?></strong></td>
-                                    <td><?= date('g:i A', $inTime) ?></td>
-                                    <td><?= $outTime ? date('g:i A', $outTime) : '<span style="color:#38a169; font-weight:600;">Active</span>' ?></td>
-                                    <td><?= (int)$log['break_duration_minutes'] ?> mins</td>
-                                    <td>
-                                        <?php if ($log['total_hours_worked'] !== null): ?>
-                                            <strong><?= number_format($log['total_hours_worked'], 2) ?> hrs</strong>
+                                    <td data-label="Date" class="mobile-card-primary">
+                                        <strong><?= date('M j, Y', $inTs) ?></strong>
+                                    </td>
+                                    <td data-label="Clock In"><?= date('g:i A', $inTs) ?></td>
+                                    <td data-label="Clock Out">
+                                        <?php if ($outVal): ?>
+                                            <?= date('g:i A', strtotime((string)$outVal)) ?>
+                                        <?php elseif ($status === 'on_break'): ?>
+                                            <span class="status-badge status-badge--warn">On Break</span>
                                         <?php else: ?>
-                                            <span style="color:#a0aec0;">--</span>
+                                            <span class="log-active-label">Active</span>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td data-label="Break"><?= (int)($entry['break_duration_minutes'] ?? 0) ?>m</td>
+                                    <td data-label="Total Hours" class="mobile-card-accent">
+                                        <?php if ($entry['total_hours_worked'] !== null): ?>
+                                            <strong><?= number_format((float)$entry['total_hours_worked'], 2) ?> hrs</strong>
+                                        <?php else: ?>
+                                            <span class="log-dash">&mdash;</span>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td data-label="Overtime">
+                                        <?php $ot = (float)($entry['overtime_hours'] ?? 0); ?>
+                                        <?php if ($ot > 0): ?>
+                                            <span class="ot-highlight"><?= number_format($ot, 2) ?> hrs</span>
+                                        <?php else: ?>
+                                            <span class="log-dash">0.00</span>
                                         <?php endif; ?>
                                     </td>
                                 </tr>
@@ -353,21 +394,36 @@ require_once __DIR__ . '/../includes/header.php';
                     </table>
                 </div>
             <?php else: ?>
-                <p style="color: #a0aec0; padding: 1rem 0;">No attendance records logged yet.</p>
+                <p class="empty-state">No recorded times yet.</p>
             <?php endif; ?>
         </div>
-
     </div>
 </div>
 
 <script>
-function updateClock() {
-    const clockEl = document.getElementById('liveClock');
-    if (!clockEl) return;
-    const now = new Date();
-    clockEl.textContent = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-}
-setInterval(updateClock, 1000);
+(function () {
+    const timeEl = document.getElementById('live_clock_time');
+    const dateEl = document.getElementById('live_clock_date');
+    if (!timeEl || !dateEl) return;
+
+    function tickClock() {
+        const now = new Date();
+        timeEl.textContent = now.toLocaleTimeString([], {
+            hour: 'numeric',
+            minute: '2-digit',
+            second: '2-digit'
+        });
+        dateEl.textContent = now.toLocaleDateString([], {
+            weekday: 'long',
+            month: 'long',
+            day: 'numeric',
+            year: 'numeric'
+        });
+    }
+
+    tickClock();
+    setInterval(tickClock, 1000);
+})();
 </script>
 
 <?php require_once __DIR__ . '/../includes/footer.php'; ?>

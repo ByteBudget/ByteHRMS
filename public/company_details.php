@@ -8,7 +8,7 @@ if (!hasRole('admin')) {
     http_response_code(403);
     $pageTitle = 'Access Denied';
     require_once __DIR__ . '/../includes/header.php';
-    echo '<div class="container"><div class="alert-danger"><strong>Access Denied:</strong> Admin privileges required.</div></div>';
+    echo '<div class="alert-box alert-box--error"><strong>Access Denied:</strong> Admin privileges required.</div>';
     require_once __DIR__ . '/../includes/footer.php';
     exit;
 }
@@ -25,7 +25,7 @@ if (file_exists($configFile)) {
         'phone'     => '(555) 019-2834',
         'website'   => 'https://www.example.com',
         'address'   => '100 Main Street, Suite 200',
-        'time_zone' => 'America/Denver'
+        'time_zone' => 'America/Denver',
     ];
 }
 
@@ -53,7 +53,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'phone'     => $phone,
             'website'   => $website,
             'address'   => $address,
-            'time_zone' => $timeZone
+            'time_zone' => $timeZone,
         ];
 
         $exportCode = "<?php\n// config/company.php - Global Company Details\n\nreturn " . var_export($updatedCompany, true) . ";\n";
@@ -82,66 +82,64 @@ $pageTitle = 'Company Details & Overview';
 require_once __DIR__ . '/../includes/header.php';
 ?>
 
-<div class="container">
-    <div class="directory-header">
+<div class="settings-page">
+    <div class="page-header">
         <div>
-            <h2>Company Overview & Details</h2>
-            <p class="subtitle">Manage primary organizational information, contact info, and tax identifier defaults.</p>
+            <h2>Company Overview &amp; Details</h2>
+            <p class="page-subtitle">Manage primary organizational information, contact info, and tax identifier defaults.</p>
         </div>
     </div>
 
-    <!-- Two-column layout: Left sidebar + Right settings content -->
-    <div style="display: flex; gap: 2rem; align-items: flex-start; margin-top: 1rem; width: 100%;">
-        
-        <!-- LEFT COLUMN: Side Navigation Bar -->
-        <div style="width: 260px; min-width: 260px; flex-shrink: 0;">
-            <?php require_once __DIR__ . '/../includes/settings_sidebar.php'; ?>
-        </div>
+    <div class="settings-layout">
+        <?php require_once __DIR__ . '/../includes/settings_sidebar.php'; ?>
 
-        <!-- RIGHT COLUMN: Company Details Settings Form -->
-        <div style="flex: 1 1 auto; min-width: 0;">
+        <main class="settings-content">
             <?php if ($error): ?>
-                <div class="alert-danger" style="margin-bottom: 1rem;"><?= htmlspecialchars($error) ?></div>
+                <div class="alert-box alert-box--error"><?= htmlspecialchars($error) ?></div>
             <?php endif; ?>
 
             <?php if ($success): ?>
-                <div class="alert-success" style="margin-bottom: 1rem;"><?= htmlspecialchars($success) ?></div>
+                <div class="alert-box alert-box--success"><?= htmlspecialchars($success) ?></div>
             <?php endif; ?>
 
             <div class="card">
-                <h3 style="margin-top: 0; color: #2b6cb0;">General Corporate Information</h3>
-                <form method="POST" action="company_details.php">
+                <div class="card-head">
+                    <h3>General Corporate Information</h3>
+                </div>
+
+                <form method="POST" action="company_details.php" class="settings-form">
                     <?= csrfField() ?>
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label for="name">Legal Company Name *</label>
-                            <input type="text" id="name" name="name" required value="<?= htmlspecialchars($company['name'] ?? '') ?>" placeholder="e.g. ACME LLC">
+
+                    <div class="settings-two-col">
+                        <div class="field-group">
+                            <label for="name" class="field-label">Legal Company Name *</label>
+                            <input type="text" id="name" name="name" required value="<?= htmlspecialchars($company['name'] ?? '') ?>" placeholder="e.g. ACME LLC" class="field-control">
                         </div>
-                        <div class="form-group">
-                            <label for="tax_id">Federal Tax ID / EIN</label>
-                            <input type="text" id="tax_id" name="tax_id" value="<?= htmlspecialchars($company['tax_id'] ?? '') ?>" placeholder="e.g. 12-3456789">
+                        <div class="field-group">
+                            <label for="tax_id" class="field-label">Federal Tax ID / EIN</label>
+                            <input type="text" id="tax_id" name="tax_id" value="<?= htmlspecialchars($company['tax_id'] ?? '') ?>" placeholder="e.g. 12-3456789" class="field-control">
                         </div>
                     </div>
 
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label for="email">Primary Corporate Email *</label>
-                            <input type="email" id="email" name="email" required value="<?= htmlspecialchars($company['email'] ?? '') ?>" placeholder="e.g. admin@company.com">
+                    <div class="settings-two-col">
+                        <div class="field-group">
+                            <label for="email" class="field-label">Primary Corporate Email *</label>
+                            <input type="email" id="email" name="email" required value="<?= htmlspecialchars($company['email'] ?? '') ?>" placeholder="e.g. admin@company.com" class="field-control">
                         </div>
-                        <div class="form-group">
-                            <label for="phone">Phone Number</label>
-                            <input type="text" id="phone" name="phone" value="<?= htmlspecialchars($company['phone'] ?? '') ?>" placeholder="e.g. (555) 019-2834">
+                        <div class="field-group">
+                            <label for="phone" class="field-label">Phone Number</label>
+                            <input type="text" id="phone" name="phone" value="<?= htmlspecialchars($company['phone'] ?? '') ?>" placeholder="e.g. (555) 019-2834" class="field-control">
                         </div>
                     </div>
 
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label for="website">Company Website</label>
-                            <input type="url" id="website" name="website" value="<?= htmlspecialchars($company['website'] ?? '') ?>" placeholder="https://company.com">
+                    <div class="settings-two-col">
+                        <div class="field-group">
+                            <label for="website" class="field-label">Company Website</label>
+                            <input type="url" id="website" name="website" value="<?= htmlspecialchars($company['website'] ?? '') ?>" placeholder="https://company.com" class="field-control">
                         </div>
-                        <div class="form-group">
-                            <label for="time_zone">Primary Timezone</label>
-                            <select id="time_zone" name="time_zone">
+                        <div class="field-group">
+                            <label for="time_zone" class="field-label">Primary Timezone</label>
+                            <select id="time_zone" name="time_zone" class="field-control">
                                 <option value="America/Denver" <?= ($company['time_zone'] ?? '') === 'America/Denver' ? 'selected' : '' ?>>America/Denver (MT)</option>
                                 <option value="America/New_York" <?= ($company['time_zone'] ?? '') === 'America/New_York' ? 'selected' : '' ?>>America/New_York (ET)</option>
                                 <option value="America/Chicago" <?= ($company['time_zone'] ?? '') === 'America/Chicago' ? 'selected' : '' ?>>America/Chicago (CT)</option>
@@ -150,16 +148,17 @@ require_once __DIR__ . '/../includes/header.php';
                         </div>
                     </div>
 
-                    <div class="form-group">
-                        <label for="address">Corporate Address</label>
-                        <input type="text" id="address" name="address" value="<?= htmlspecialchars($company['address'] ?? '') ?>" placeholder="100 Main Street, Suite 200">
+                    <div class="field-group">
+                        <label for="address" class="field-label">Corporate Address</label>
+                        <input type="text" id="address" name="address" value="<?= htmlspecialchars($company['address'] ?? '') ?>" placeholder="100 Main Street, Suite 200" class="field-control">
                     </div>
 
-                    <button type="submit" class="btn-submit" style="margin-top: 1.5rem;">Save Company Details</button>
+                    <div class="settings-form-actions">
+                        <button type="submit" class="btn">Save Company Details</button>
+                    </div>
                 </form>
             </div>
-        </div>
-
+        </main>
     </div>
 </div>
 

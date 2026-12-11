@@ -8,7 +8,7 @@ if (!hasRole('admin')) {
     http_response_code(403);
     $pageTitle = 'Access Denied';
     require_once __DIR__ . '/../includes/header.php';
-    echo '<div class="container"><div class="alert-danger"><strong>Access Denied:</strong> Admin privileges required.</div></div>';
+    echo '<div class="alert-box alert-box--error"><strong>Access Denied:</strong> Admin privileges required.</div>';
     require_once __DIR__ . '/../includes/footer.php';
     exit;
 }
@@ -321,54 +321,56 @@ $pageTitle = 'Email & Mail Server Settings';
 require_once __DIR__ . '/../includes/header.php';
 ?>
 
-<div class="container">
-    <div class="directory-header">
+<div class="settings-page">
+    <div class="page-header">
         <div>
             <h2>Email &amp; Mail Server Settings</h2>
-            <p class="subtitle">Configure how emails are sent for weekly schedules and team notifications.</p>
+            <p class="page-subtitle">Configure how emails are sent for weekly schedules and team notifications.</p>
         </div>
     </div>
 
-    <div style="display: flex; gap: 2rem; align-items: flex-start; margin-top: 1rem; width: 100%;">
-        <div style="width: 260px; min-width: 260px; flex-shrink: 0;">
-            <?php require_once __DIR__ . '/../includes/settings_sidebar.php'; ?>
-        </div>
+    <div class="settings-layout">
+        <?php require_once __DIR__ . '/../includes/settings_sidebar.php'; ?>
 
-        <div style="flex: 1 1 auto; min-width: 0;">
+        <main class="settings-content">
             <?php if ($error): ?>
-                <div class="alert-danger" style="margin-bottom: 1rem;"><?= htmlspecialchars($error) ?></div>
+                <div class="alert-box alert-box--error"><?= htmlspecialchars($error) ?></div>
             <?php endif; ?>
 
             <?php if ($success): ?>
-                <div class="alert-success" style="margin-bottom: 1rem;"><?= htmlspecialchars($success) ?></div>
+                <div class="alert-box alert-box--success"><?= htmlspecialchars($success) ?></div>
             <?php endif; ?>
 
             <!-- Mail Server Configuration Form -->
-            <div class="card" style="margin-bottom: 1.5rem;">
-                <h3 style="margin-top: 0; color: #2b6cb0;">Outgoing Mail Server</h3>
-                <form method="POST" action="smtp_settings.php">
+            <div class="card">
+                <div class="card-head">
+                    <h3>Outgoing Mail Server</h3>
+                </div>
+
+                <form method="POST" action="smtp_settings.php" class="settings-form">
                     <?= csrfField() ?>
                     <input type="hidden" name="action" value="save">
 
-                    <div class="form-group" style="margin-bottom: 1rem;">
-                        <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer; font-weight: 600;">
-                            <input type="checkbox" name="enabled" value="1" <?= !empty($smtp['enabled']) ? 'checked' : '' ?>>
-                            <span>Enable Outgoing Email Notifications</span>
-                        </label>
-                    </div>
+                    <label class="choice-card <?= !empty($smtp['enabled']) ? 'is-selected' : '' ?>">
+                        <input type="checkbox" name="enabled" value="1" <?= !empty($smtp['enabled']) ? 'checked' : '' ?>>
+                        <span class="choice-card-body">
+                            <strong class="choice-card-title">Enable Outgoing Email Notifications</strong>
+                            <span class="choice-card-desc">Allow the system to deliver weekly schedules, alerts, and test messages.</span>
+                        </span>
+                    </label>
 
-                    <div class="form-row">
-                        <div class="form-group" style="flex: 2;">
-                            <label for="host">Mail Server Host *</label>
-                            <input type="text" id="host" name="host" value="<?= htmlspecialchars($smtp['host'] ?? '') ?>" placeholder="e.g. smtp.gmail.com or smtp.office365.com">
+                    <div class="smtp-server-grid">
+                        <div class="field-group">
+                            <label for="host" class="field-label">Mail Server Host *</label>
+                            <input type="text" id="host" name="host" value="<?= htmlspecialchars($smtp['host'] ?? '') ?>" placeholder="e.g. smtp.gmail.com or smtp.office365.com" class="field-control">
                         </div>
-                        <div class="form-group" style="flex: 0.8;">
-                            <label for="port">Port *</label>
-                            <input type="number" id="port" name="port" min="1" max="65535" value="<?= (int)($smtp['port'] ?? 587) ?>">
+                        <div class="field-group">
+                            <label for="port" class="field-label">Port *</label>
+                            <input type="number" id="port" name="port" min="1" max="65535" value="<?= (int)($smtp['port'] ?? 587) ?>" class="field-control">
                         </div>
-                        <div class="form-group" style="flex: 1;">
-                            <label for="encryption">Connection Security</label>
-                            <select id="encryption" name="encryption">
+                        <div class="field-group">
+                            <label for="encryption" class="field-label">Connection Security</label>
+                            <select id="encryption" name="encryption" class="field-control">
                                 <option value="tls" <?= ($smtp['encryption'] ?? 'tls') === 'tls' ? 'selected' : '' ?>>STARTTLS (Port 587)</option>
                                 <option value="ssl" <?= ($smtp['encryption'] ?? '') === 'ssl' ? 'selected' : '' ?>>SSL / TLS (Port 465)</option>
                                 <option value="none" <?= ($smtp['encryption'] ?? '') === 'none' ? 'selected' : '' ?>>None (Port 25)</option>
@@ -376,16 +378,16 @@ require_once __DIR__ . '/../includes/header.php';
                         </div>
                     </div>
 
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label for="username">Account Username</label>
-                            <input type="text" id="username" name="username" autocomplete="off" value="<?= htmlspecialchars($smtp['username'] ?? '') ?>" placeholder="e.g. notifications@company.com">
+                    <div class="settings-two-col">
+                        <div class="field-group">
+                            <label for="username" class="field-label">Account Username</label>
+                            <input type="text" id="username" name="username" autocomplete="off" value="<?= htmlspecialchars($smtp['username'] ?? '') ?>" placeholder="e.g. notifications@company.com" class="field-control">
                         </div>
-                        <div class="form-group">
-                            <label for="password">Password or App Password</label>
-                            <input type="password" id="password" name="password" autocomplete="new-password" placeholder="<?= !empty($smtp['password']) ? '•••••••• (leave blank to keep current)' : 'Enter password' ?>">
+                        <div class="field-group">
+                            <label for="password" class="field-label">Password or App Password</label>
+                            <input type="password" id="password" name="password" autocomplete="new-password" placeholder="<?= !empty($smtp['password']) ? '•••••••• (leave blank to keep current)' : 'Enter password' ?>" class="field-control">
                             <?php if (!empty($smtp['password'])): ?>
-                                <label style="display: inline-flex; align-items: center; gap: 0.35rem; margin-top: 0.4rem; font-size: 0.82rem; color: #718096; cursor: pointer;">
+                                <label class="smtp-clear-pass">
                                     <input type="checkbox" name="clear_password" value="1">
                                     <span>Clear saved password</span>
                                 </label>
@@ -393,36 +395,40 @@ require_once __DIR__ . '/../includes/header.php';
                         </div>
                     </div>
 
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label for="from_email">Sender Email Address *</label>
-                            <input type="email" id="from_email" name="from_email" value="<?= htmlspecialchars($smtp['from_email'] ?? '') ?>" placeholder="e.g. noreply@company.com">
+                    <div class="settings-two-col">
+                        <div class="field-group">
+                            <label for="from_email" class="field-label">Sender Email Address *</label>
+                            <input type="email" id="from_email" name="from_email" value="<?= htmlspecialchars($smtp['from_email'] ?? '') ?>" placeholder="e.g. noreply@company.com" class="field-control">
                         </div>
-                        <div class="form-group">
-                            <label for="from_name">Sender Name</label>
-                            <input type="text" id="from_name" name="from_name" value="<?= htmlspecialchars($smtp['from_name'] ?? 'ByteHRMS') ?>" placeholder="e.g. ByteHRMS Scheduling">
+                        <div class="field-group">
+                            <label for="from_name" class="field-label">Sender Name</label>
+                            <input type="text" id="from_name" name="from_name" value="<?= htmlspecialchars($smtp['from_name'] ?? 'ByteHRMS') ?>" placeholder="e.g. ByteHRMS Scheduling" class="field-control">
                         </div>
                     </div>
 
-                    <button type="submit" class="btn-submit" style="margin-top: 1rem;">Save Email Settings</button>
+                    <div class="settings-form-actions">
+                        <button type="submit" class="btn">Save Email Settings</button>
+                    </div>
                 </form>
             </div>
 
             <!-- Send Test Email Card -->
             <div class="card">
-                <h3 style="margin-top: 0; color: #2b6cb0;">Send Test Email</h3>
-                <p style="font-size: 0.88rem; color: #718096; margin-top: 0;">Save your settings first, then send a test email to confirm everything is working.</p>
-                <form method="POST" action="smtp_settings.php" style="display: flex; gap: 0.75rem; align-items: flex-end; flex-wrap: wrap;">
+                <div class="card-head">
+                    <h3>Send Test Email</h3>
+                </div>
+                <p class="account-section-desc">Save your settings first, then send a test email to confirm everything is working.</p>
+                <form method="POST" action="smtp_settings.php" class="smtp-test-form">
                     <?= csrfField() ?>
                     <input type="hidden" name="action" value="send_test">
-                    <div class="form-group" style="flex: 1; min-width: 240px; margin-bottom: 0;">
-                        <label for="test_email">Recipient Email Address</label>
-                        <input type="email" id="test_email" name="test_email" required placeholder="you@company.com">
+                    <div class="field-group smtp-test-field">
+                        <label for="test_email" class="field-label">Recipient Email Address</label>
+                        <input type="email" id="test_email" name="test_email" required placeholder="you@company.com" class="field-control">
                     </div>
-                    <button type="submit" class="btn-reset" style="padding: 0.55rem 1rem; cursor: pointer;">Send Test Email</button>
+                    <button type="submit" class="btn btn--secondary">Send Test Email</button>
                 </form>
             </div>
-        </div>
+        </main>
     </div>
 </div>
 

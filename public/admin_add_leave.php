@@ -9,7 +9,7 @@ if (!hasRole('admin') && !hasRole('manager') && !hasRole('hr_specialist')) {
     http_response_code(403);
     $pageTitle = 'Access Denied';
     require_once __DIR__ . '/../includes/header.php';
-    echo '<div class="container"><div class="alert-danger"><strong>Access Denied:</strong> Manager privileges required.</div></div>';
+    echo '<div class="alert-box alert-box--error"><strong>Access Denied:</strong> Manager privileges required.</div>';
     require_once __DIR__ . '/../includes/footer.php';
     exit;
 }
@@ -40,17 +40,17 @@ function calculateBusinessHours($startDate, $endDate, $schedule) {
 
     while ($current <= $last) {
         $dayName = date('l', $current);
-        
+
         if (!empty($schedule[$dayName]['is_open'])) {
             $open  = strtotime($schedule[$dayName]['open_time']);
             $close = strtotime($schedule[$dayName]['close_time']);
             $breakMins = (int)($schedule[$dayName]['break_duration'] ?? 0);
-            
+
             if ($close > $open) {
                 $grossHours = ($close - $open) / 3600;
                 $netHours   = $grossHours - ($breakMins / 60);
                 if ($netHours < 0) { $netHours = 0; }
-                
+
                 $totalHours += $netHours;
             }
         }
@@ -192,27 +192,33 @@ $pageTitle = 'Add Employee Time Off';
 require_once __DIR__ . '/../includes/header.php';
 ?>
 
-<div class="container" style="max-width: 900px; margin: 0 auto; padding: 0 1rem;">
-    <div class="directory-header" style="margin-top: 1.5rem; margin-bottom: 1.5rem;">
+<div class="admin-leave-page">
+    <div class="page-header">
         <div>
             <h2>Add Employee Time Off</h2>
-            <p class="subtitle">Manually record PTO, sick leave, or administrative absences for staff members.</p>
+            <p class="page-subtitle">Manually record PTO, sick leave, or administrative absences for staff members.</p>
         </div>
     </div>
 
-    <?php if ($error): ?><div class="alert-danger" style="margin-bottom: 1rem;"><?= htmlspecialchars($error) ?></div><?php endif; ?>
-    <?php if ($success): ?><div class="alert-success" style="margin-bottom: 1rem;"><?= htmlspecialchars($success) ?></div><?php endif; ?>
+    <?php if ($error): ?>
+        <div class="alert-box alert-box--error"><?= htmlspecialchars($error) ?></div>
+    <?php endif; ?>
+    <?php if ($success): ?>
+        <div class="alert-box alert-box--success"><?= htmlspecialchars($success) ?></div>
+    <?php endif; ?>
 
     <div class="card">
-        <h3 style="margin-top: 0; color: #2b6cb0; border-bottom: 2px solid #edf2f7; padding-bottom: 0.5rem; margin-bottom: 1.25rem;">Time Off Entry Details</h3>
-        
-        <form method="POST" action="admin_add_leave.php">
+        <div class="card-head">
+            <h3>Time Off Entry Details</h3>
+        </div>
+
+        <form method="POST" action="admin_add_leave.php" class="leave-form-stack">
             <?= csrfField() ?>
-            
-            <div class="form-row" style="display: flex; gap: 1rem; margin-bottom: 1.25rem; flex-wrap: wrap;">
-                <div class="form-group" style="flex: 1; min-width: 260px;">
-                    <label for="employee_id" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">Select Employee *</label>
-                    <select id="employee_id" name="employee_id" required style="width: 100%; padding: 0.55rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+
+            <div class="leave-two-col">
+                <div class="field-group">
+                    <label for="employee_id" class="field-label">Select Employee *</label>
+                    <select id="employee_id" name="employee_id" required class="field-control">
                         <option value="">-- Choose Staff Member --</option>
                         <?php foreach ($employees as $emp): ?>
                             <option value="<?= $emp['employee_id'] ?>">
@@ -222,9 +228,9 @@ require_once __DIR__ . '/../includes/header.php';
                     </select>
                 </div>
 
-                <div class="form-group" style="flex: 1; min-width: 260px;">
-                    <label for="leave_type_id" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">Leave Category *</label>
-                    <select id="leave_type_id" name="leave_type_id" required style="width: 100%; padding: 0.55rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+                <div class="field-group">
+                    <label for="leave_type_id" class="field-label">Leave Category *</label>
+                    <select id="leave_type_id" name="leave_type_id" required class="field-control">
                         <option value="">-- Select Type --</option>
                         <?php foreach ($leaveTypes as $lt): ?>
                             <option value="<?= $lt['leave_type_id'] ?>"><?= htmlspecialchars($lt['type_name']) ?> <?= $lt['is_paid'] ? '(Paid)' : '(Unpaid)' ?></option>
@@ -233,87 +239,83 @@ require_once __DIR__ . '/../includes/header.php';
                 </div>
             </div>
 
-            <div class="form-row" style="display: flex; gap: 1rem; margin-bottom: 1.5rem; flex-wrap: wrap;">
-                <div class="form-group" style="flex: 1; min-width: 220px;">
-                    <label for="start_date" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">Start Date *</label>
-                    <input type="date" id="start_date" name="start_date" required onchange="calculateHoursPreview()" style="width: 100%; padding: 0.5rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+            <div class="leave-two-col">
+                <div class="field-group">
+                    <label for="start_date" class="field-label">Start Date *</label>
+                    <input type="date" id="start_date" name="start_date" required onchange="calculateHoursPreview()" class="field-control">
                 </div>
-                <div class="form-group" style="flex: 1; min-width: 220px;">
-                    <label for="end_date" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">End Date *</label>
-                    <input type="date" id="end_date" name="end_date" required onchange="calculateHoursPreview()" style="width: 100%; padding: 0.5rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+                <div class="field-group">
+                    <label for="end_date" class="field-label">End Date *</label>
+                    <input type="date" id="end_date" name="end_date" required onchange="calculateHoursPreview()" class="field-control">
                 </div>
             </div>
 
             <!-- STYLED TOGGLE 1: HOURS CALCULATION METHOD -->
-            <div style="margin-bottom: 1.5rem;">
-                <label style="font-weight: 600; font-size: 0.85rem; color: #4a5568; margin-bottom: 0.5rem; display: block;">Hours Calculation Method *</label>
-                
-                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem;">
-                    
-                    <label style="display: flex; align-items: flex-start; gap: 0.75rem; background: #f8fafc; border: 2px solid #e2e8f0; padding: 0.9rem; border-radius: 6px; cursor: pointer; transition: all 0.2s;" id="label_calc_auto">
-                        <input type="radio" name="calculation_mode" value="auto" checked onchange="toggleHoursMode()" style="margin-top: 0.2rem;">
-                        <div>
-                            <strong style="color: #2b6cb0; font-size: 0.9rem; display: block;">Auto-Calculate from Business Schedule</strong>
-                            <span style="font-size: 0.8rem; color: #718096; display: block; margin-top: 0.15rem;">Automatically computes net hours based on daily company operating hours minus lunch break.</span>
-                        </div>
+            <div class="field-group">
+                <span class="field-label">Hours Calculation Method *</span>
+
+                <div class="choice-card-grid">
+                    <label class="choice-card" id="label_calc_auto">
+                        <input type="radio" name="calculation_mode" value="auto" checked onchange="toggleHoursMode()">
+                        <span class="choice-card-body">
+                            <strong class="choice-card-title">Auto-Calculate from Business Schedule</strong>
+                            <span class="choice-card-desc">Automatically computes net hours based on daily company operating hours minus lunch break.</span>
+                        </span>
                     </label>
 
-                    <label style="display: flex; align-items: flex-start; gap: 0.75rem; background: #f8fafc; border: 2px solid #e2e8f0; padding: 0.9rem; border-radius: 6px; cursor: pointer; transition: all 0.2s;" id="label_calc_manual">
-                        <input type="radio" name="calculation_mode" value="manual" onchange="toggleHoursMode()" style="margin-top: 0.2rem;">
-                        <div>
-                            <strong style="color: #2d3748; font-size: 0.9rem; display: block;">Manual Hours Override</strong>
-                            <span style="font-size: 0.8rem; color: #718096; display: block; margin-top: 0.15rem;">Enter a specific total hour amount manually for custom, partial, or flexible shift absences.</span>
-                        </div>
+                    <label class="choice-card" id="label_calc_manual">
+                        <input type="radio" name="calculation_mode" value="manual" onchange="toggleHoursMode()">
+                        <span class="choice-card-body">
+                            <strong class="choice-card-title">Manual Hours Override</strong>
+                            <span class="choice-card-desc">Enter a specific total hour amount manually for custom, partial, or flexible shift absences.</span>
+                        </span>
                     </label>
-
                 </div>
             </div>
 
             <!-- DYNAMIC HOURS OUTPUT / INPUT CONTAINER -->
-            <div style="background: #ebf8ff; border: 1px solid #bee3f8; border-radius: 6px; padding: 1.25rem; margin-bottom: 1.5rem;">
-                <div id="auto_preview_box" style="text-align: center;">
-                    <span style="font-size: 0.85rem; color: #2b6cb0; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em;">Calculated Working Hours</span>
-                    <div id="hours_preview" style="font-size: 1.8rem; font-weight: 700; color: #2b6cb0; margin: 0.2rem 0;">0.0 hrs</div>
-                    <small style="color: #4a5568;">Includes configured operating hours minus unpaid meal breaks.</small>
+            <div class="hours-preview-box">
+                <div id="auto_preview_box">
+                    <span class="hours-preview-label">Calculated Working Hours</span>
+                    <div id="hours_preview" class="hours-preview-value">0.0 hrs</div>
+                    <p class="hours-preview-note">Includes configured operating hours minus unpaid meal breaks.</p>
                 </div>
 
-                <div id="manual_hours_box" style="display: none;">
-                    <label for="manual_hours" style="font-weight: 600; font-size: 0.85rem; color: #2b6cb0;">Specify Total Hours *</label>
-                    <input type="number" step="0.5" min="0.5" id="manual_hours" name="manual_hours" value="8.0" style="width: 100%; padding: 0.55rem; border: 1px solid #cbd5e0; border-radius: 4px; font-size: 1rem; margin-top: 0.3rem;">
+                <div id="manual_hours_box" class="manual-hours-field">
+                    <label for="manual_hours" class="field-label">Specify Total Hours *</label>
+                    <input type="number" step="0.5" min="0.5" id="manual_hours" name="manual_hours" value="8.0" class="field-control">
                 </div>
             </div>
 
             <!-- STYLED TOGGLE 2: APPROVAL DISPOSITION -->
-            <div style="margin-bottom: 1.5rem;">
-                <label style="font-weight: 600; font-size: 0.85rem; color: #4a5568; margin-bottom: 0.5rem; display: block;">Approval & Ledger Disposition *</label>
-                
-                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem;">
-                    
-                    <label style="display: flex; align-items: flex-start; gap: 0.75rem; background: #f8fafc; border: 2px solid #e2e8f0; padding: 0.9rem; border-radius: 6px; cursor: pointer; transition: all 0.2s;" id="label_app_instant">
-                        <input type="radio" name="approval_status" value="approved" checked onchange="updateRadioStyles()" style="margin-top: 0.2rem;">
-                        <div>
-                            <strong style="color: #2b6cb0; font-size: 0.9rem; display: block;">Immediate Approval & Balance Deduction</strong>
-                            <span style="font-size: 0.8rem; color: #718096; display: block; margin-top: 0.15rem;">Approve immediately and automatically deduct hours from employee's leave balance ledger.</span>
-                        </div>
+            <div class="field-group">
+                <span class="field-label">Approval &amp; Ledger Disposition *</span>
+
+                <div class="choice-card-grid">
+                    <label class="choice-card" id="label_app_instant">
+                        <input type="radio" name="approval_status" value="approved" checked onchange="updateRadioStyles()">
+                        <span class="choice-card-body">
+                            <strong class="choice-card-title">Immediate Approval &amp; Balance Deduction</strong>
+                            <span class="choice-card-desc">Approve immediately and automatically deduct hours from employee's leave balance ledger.</span>
+                        </span>
                     </label>
 
-                    <label style="display: flex; align-items: flex-start; gap: 0.75rem; background: #f8fafc; border: 2px solid #e2e8f0; padding: 0.9rem; border-radius: 6px; cursor: pointer; transition: all 0.2s;" id="label_app_pending">
-                        <input type="radio" name="approval_status" value="pending" onchange="updateRadioStyles()" style="margin-top: 0.2rem;">
-                        <div>
-                            <strong style="color: #2d3748; font-size: 0.9rem; display: block;">Submit to Pending Approval Queue</strong>
-                            <span style="font-size: 0.8rem; color: #718096; display: block; margin-top: 0.15rem;">Place in the supervisor review queue without altering employee balances until formal approval.</span>
-                        </div>
+                    <label class="choice-card" id="label_app_pending">
+                        <input type="radio" name="approval_status" value="pending" onchange="updateRadioStyles()">
+                        <span class="choice-card-body">
+                            <strong class="choice-card-title">Submit to Pending Approval Queue</strong>
+                            <span class="choice-card-desc">Place in the supervisor review queue without altering employee balances until formal approval.</span>
+                        </span>
                     </label>
-
                 </div>
             </div>
 
-            <div class="form-group" style="margin-bottom: 1.75rem;">
-                <label for="reason" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">Reason / Manager Audit Notes</label>
-                <textarea id="reason" name="reason" rows="3" placeholder="Optional notes for payroll, HR, or audit log..." style="width: 100%; padding: 0.55rem; border: 1px solid #cbd5e0; border-radius: 4px;"></textarea>
+            <div class="field-group">
+                <label for="reason" class="field-label">Reason / Manager Audit Notes</label>
+                <textarea id="reason" name="reason" rows="3" placeholder="Optional notes for payroll, HR, or audit log..." class="field-control field-textarea"></textarea>
             </div>
 
-            <button type="submit" class="btn-submit" style="width: 100%; padding: 0.75rem; font-size: 1rem;">Save Employee Time Off</button>
+            <button type="submit" class="btn btn--full">Save Employee Time Off</button>
         </form>
     </div>
 </div>
@@ -325,21 +327,16 @@ function updateRadioStyles() {
     const calcAuto   = document.querySelector('input[name="calculation_mode"][value="auto"]').checked;
     const appInstant = document.querySelector('input[name="approval_status"][value="approved"]').checked;
 
-    document.getElementById('label_calc_auto').style.borderColor   = calcAuto ? '#3182ce' : '#e2e8f0';
-    document.getElementById('label_calc_auto').style.background    = calcAuto ? '#ebf8ff' : '#f8fafc';
-    document.getElementById('label_calc_manual').style.borderColor = !calcAuto ? '#3182ce' : '#e2e8f0';
-    document.getElementById('label_calc_manual').style.background  = !calcAuto ? '#ebf8ff' : '#f8fafc';
-
-    document.getElementById('label_app_instant').style.borderColor = appInstant ? '#3182ce' : '#e2e8f0';
-    document.getElementById('label_app_instant').style.background  = appInstant ? '#ebf8ff' : '#f8fafc';
-    document.getElementById('label_app_pending').style.borderColor = !appInstant ? '#3182ce' : '#e2e8f0';
-    document.getElementById('label_app_pending').style.background  = !appInstant ? '#ebf8ff' : '#f8fafc';
+    document.getElementById('label_calc_auto').classList.toggle('is-selected', calcAuto);
+    document.getElementById('label_calc_manual').classList.toggle('is-selected', !calcAuto);
+    document.getElementById('label_app_instant').classList.toggle('is-selected', appInstant);
+    document.getElementById('label_app_pending').classList.toggle('is-selected', !appInstant);
 }
 
 function toggleHoursMode() {
     const calcAuto = document.querySelector('input[name="calculation_mode"][value="auto"]').checked;
-    document.getElementById('auto_preview_box').style.display = calcAuto ? 'block' : 'none';
-    document.getElementById('manual_hours_box').style.display = calcAuto ? 'none' : 'block';
+    document.getElementById('auto_preview_box').classList.toggle('is-hidden', !calcAuto);
+    document.getElementById('manual_hours_box').classList.toggle('is-visible', !calcAuto);
     updateRadioStyles();
 }
 
@@ -381,7 +378,7 @@ function calculateHoursPreview() {
                 let grossMins = closeMinutes - openMinutes;
                 let netMins   = grossMins - breakMins;
                 if (netMins < 0) netMins = 0;
-                
+
                 totalHours += netMins / 60;
             }
         }

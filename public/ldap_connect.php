@@ -8,7 +8,7 @@ if (!hasRole('admin')) {
     http_response_code(403);
     $pageTitle = 'Access Denied';
     require_once __DIR__ . '/../includes/header.php';
-    echo '<div class="container"><div class="alert-danger"><strong>Access Denied:</strong> Admin privileges required.</div></div>';
+    echo '<div class="alert-box alert-box--error"><strong>Access Denied:</strong> Admin privileges required.</div>';
     require_once __DIR__ . '/../includes/footer.php';
     exit;
 }
@@ -105,7 +105,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $bind = @ldap_bind($ldapConn, $bindDn, $bindPass);
                 if ($bind) {
                     $testLog[] = "SUCCESS: Authenticated (bound) successfully to {$host}:{$port}";
-                    
+
                     $search = @ldap_search($ldapConn, $baseDn, $userFilter);
                     if ($search) {
                         $entries = ldap_get_entries($ldapConn, $search);
@@ -145,7 +145,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($action === 'save_config' && empty($error)) {
         $exportCode = "<?php\n// config/ldap.php - LDAP Connection & Directory Settings\n\nreturn " . var_export($newConfig, true) . ";\n";
-        
+
         if (@file_put_contents($configFile, $exportCode) !== false) {
             $oldAudit = $previousConfig;
             $oldAudit['bind_pass'] = !empty($previousConfig['bind_pass']) ? '********' : '';
@@ -174,123 +174,123 @@ $pageTitle = 'LDAP Connection Settings';
 require_once __DIR__ . '/../includes/header.php';
 ?>
 
-<div class="container">
-    <div class="directory-header">
+<div class="settings-page">
+    <div class="page-header">
         <div>
-            <h2>LDAP Connection & Directory Settings</h2>
-            <p class="subtitle">Configure Active Directory / OpenLDAP parameters and attribute mappings.</p>
+            <h2>LDAP Connection &amp; Directory Settings</h2>
+            <p class="page-subtitle">Configure Active Directory / OpenLDAP parameters and attribute mappings.</p>
         </div>
     </div>
 
-    <!-- Two-column layout: Left sidebar + Right settings content -->
-    <div style="display: flex; gap: 2rem; align-items: flex-start; margin-top: 1rem; width: 100%;">
-        
-        <!-- LEFT COLUMN: Side Navigation Bar -->
-        <div style="width: 260px; min-width: 260px; flex-shrink: 0;">
-            <?php require_once __DIR__ . '/../includes/settings_sidebar.php'; ?>
-        </div>
+    <div class="settings-layout">
+        <?php require_once __DIR__ . '/../includes/settings_sidebar.php'; ?>
 
-        <!-- RIGHT COLUMN: LDAP Connection Form & Diagnostics -->
-        <div style="flex: 1 1 auto; min-width: 0;">
-            <?php if ($error): ?><div class="alert-danger" style="margin-bottom: 1rem;"><?= htmlspecialchars($error) ?></div><?php endif; ?>
-            <?php if ($success): ?><div class="alert-success" style="margin-bottom: 1rem;"><?= htmlspecialchars($success) ?></div><?php endif; ?>
+        <main class="settings-content">
+            <?php if ($error): ?>
+                <div class="alert-box alert-box--error"><?= htmlspecialchars($error) ?></div>
+            <?php endif; ?>
+            <?php if ($success): ?>
+                <div class="alert-box alert-box--success"><?= htmlspecialchars($success) ?></div>
+            <?php endif; ?>
 
             <div class="card">
-                <form method="POST" action="ldap_connect.php">
+                <form method="POST" action="ldap_connect.php" class="settings-form">
                     <?= csrfField() ?>
-                    <h3 style="margin-top: 0; color: #2b6cb0;">Server & Authentication Details</h3>
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label for="host">LDAP Host / Connection URI *</label>
-                            <input type="text" id="host" name="host" required value="<?= htmlspecialchars($config['host'] ?? '') ?>" placeholder="e.g. ldap://192.168.100.27">
+
+                    <h3 class="ldap-section-heading">Server &amp; Authentication Details</h3>
+                    <div class="settings-two-col">
+                        <div class="field-group">
+                            <label for="host" class="field-label">LDAP Host / Connection URI *</label>
+                            <input type="text" id="host" name="host" required value="<?= htmlspecialchars($config['host'] ?? '') ?>" placeholder="e.g. ldap://192.168.100.27" class="field-control">
                         </div>
-                        <div class="form-group">
-                            <label for="port">Port *</label>
-                            <input type="number" id="port" name="port" required value="<?= htmlspecialchars($config['port'] ?? 389) ?>">
+                        <div class="field-group">
+                            <label for="port" class="field-label">Port *</label>
+                            <input type="number" id="port" name="port" required value="<?= htmlspecialchars((string)($config['port'] ?? 389)) ?>" class="field-control">
                         </div>
                     </div>
 
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label for="bind_dn">Bind DN (Service Account) *</label>
-                            <input type="text" id="bind_dn" name="bind_dn" required value="<?= htmlspecialchars($config['bind_dn'] ?? '') ?>" placeholder="e.g. uid=ldap-join,cn=users,dc=domain,dc=net">
+                    <div class="settings-two-col">
+                        <div class="field-group">
+                            <label for="bind_dn" class="field-label">Bind DN (Service Account) *</label>
+                            <input type="text" id="bind_dn" name="bind_dn" required value="<?= htmlspecialchars($config['bind_dn'] ?? '') ?>" placeholder="e.g. uid=ldap-join,cn=users,dc=domain,dc=net" class="field-control">
                         </div>
-                        <div class="form-group">
-                            <label for="bind_pass">Bind Password *</label>
-                            <input type="password" id="bind_pass" name="bind_pass" required value="<?= htmlspecialchars($config['bind_pass'] ?? '') ?>">
-                        </div>
-                    </div>
-
-                    <h3 style="margin-top: 1.5rem; color: #2b6cb0;">Directory Base & Filters</h3>
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label for="base_dn">Search Base DN *</label>
-                            <input type="text" id="base_dn" name="base_dn" required value="<?= htmlspecialchars($config['base_dn'] ?? '') ?>" placeholder="e.g. dc=company,dc=com">
-                        </div>
-                        <div class="form-group">
-                            <label for="default_role_name">Default System Role *</label>
-                            <input type="text" id="default_role_name" name="default_role_name" required value="<?= htmlspecialchars($config['default_role_name'] ?? 'employee') ?>">
+                        <div class="field-group">
+                            <label for="bind_pass" class="field-label">Bind Password *</label>
+                            <input type="password" id="bind_pass" name="bind_pass" required value="<?= htmlspecialchars($config['bind_pass'] ?? '') ?>" class="field-control">
                         </div>
                     </div>
 
-                    <div class="form-group">
-                        <label for="user_filter">User Search Filter *</label>
-                        <input type="text" id="user_filter" name="user_filter" required value="<?= htmlspecialchars($config['user_filter'] ?? '') ?>">
-                    </div>
-
-                    <h3 style="margin-top: 1.5rem; color: #2b6cb0;">Attribute Mapping Configuration</h3>
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label for="attr_username">Username Attribute</label>
-                            <input type="text" id="attr_username" name="attr_username" value="<?= htmlspecialchars($config['attr_map']['username'] ?? 'uid') ?>">
+                    <h3 class="ldap-section-heading">Directory Base &amp; Filters</h3>
+                    <div class="settings-two-col">
+                        <div class="field-group">
+                            <label for="base_dn" class="field-label">Search Base DN *</label>
+                            <input type="text" id="base_dn" name="base_dn" required value="<?= htmlspecialchars($config['base_dn'] ?? '') ?>" placeholder="e.g. dc=company,dc=com" class="field-control">
                         </div>
-                        <div class="form-group">
-                            <label for="attr_email">Email Attribute</label>
-                            <input type="text" id="attr_email" name="attr_email" value="<?= htmlspecialchars($config['attr_map']['email'] ?? 'mailprimaryaddress') ?>">
+                        <div class="field-group">
+                            <label for="default_role_name" class="field-label">Default System Role *</label>
+                            <input type="text" id="default_role_name" name="default_role_name" required value="<?= htmlspecialchars($config['default_role_name'] ?? 'employee') ?>" class="field-control">
                         </div>
                     </div>
 
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label for="attr_first_name">First Name Attribute</label>
-                            <input type="text" id="attr_first_name" name="attr_first_name" value="<?= htmlspecialchars($config['attr_map']['first_name'] ?? 'givenname') ?>">
+                    <div class="field-group">
+                        <label for="user_filter" class="field-label">User Search Filter *</label>
+                        <input type="text" id="user_filter" name="user_filter" required value="<?= htmlspecialchars($config['user_filter'] ?? '') ?>" class="field-control">
+                    </div>
+
+                    <h3 class="ldap-section-heading">Attribute Mapping Configuration</h3>
+                    <div class="settings-two-col">
+                        <div class="field-group">
+                            <label for="attr_username" class="field-label">Username Attribute</label>
+                            <input type="text" id="attr_username" name="attr_username" value="<?= htmlspecialchars($config['attr_map']['username'] ?? 'uid') ?>" class="field-control">
                         </div>
-                        <div class="form-group">
-                            <label for="attr_last_name">Last Name Attribute</label>
-                            <input type="text" id="attr_last_name" name="attr_last_name" value="<?= htmlspecialchars($config['attr_map']['last_name'] ?? 'sn') ?>">
+                        <div class="field-group">
+                            <label for="attr_email" class="field-label">Email Attribute</label>
+                            <input type="text" id="attr_email" name="attr_email" value="<?= htmlspecialchars($config['attr_map']['email'] ?? 'mailprimaryaddress') ?>" class="field-control">
                         </div>
                     </div>
 
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label for="attr_phone">Phone Attribute</label>
-                            <input type="text" id="attr_phone" name="attr_phone" value="<?= htmlspecialchars($config['attr_map']['phone'] ?? 'telephonenumber') ?>">
+                    <div class="settings-two-col">
+                        <div class="field-group">
+                            <label for="attr_first_name" class="field-label">First Name Attribute</label>
+                            <input type="text" id="attr_first_name" name="attr_first_name" value="<?= htmlspecialchars($config['attr_map']['first_name'] ?? 'givenname') ?>" class="field-control">
                         </div>
-                        <div class="form-group">
-                            <label for="attr_guid">GUID / UUID Attribute</label>
-                            <input type="text" id="attr_guid" name="attr_guid" value="<?= htmlspecialchars($config['attr_map']['guid'] ?? 'entryuuid') ?>">
+                        <div class="field-group">
+                            <label for="attr_last_name" class="field-label">Last Name Attribute</label>
+                            <input type="text" id="attr_last_name" name="attr_last_name" value="<?= htmlspecialchars($config['attr_map']['last_name'] ?? 'sn') ?>" class="field-control">
                         </div>
                     </div>
 
-                    <div style="margin-top: 2rem; display: flex; gap: 1rem;">
-                        <button type="submit" name="action" value="test_connection" class="btn-reset" style="flex: 1; text-align: center;">Test LDAP Connection</button>
-                        <button type="submit" name="action" value="save_config" class="btn-submit" style="flex: 1;">Save Settings to config/ldap.php</button>
+                    <div class="settings-two-col">
+                        <div class="field-group">
+                            <label for="attr_phone" class="field-label">Phone Attribute</label>
+                            <input type="text" id="attr_phone" name="attr_phone" value="<?= htmlspecialchars($config['attr_map']['phone'] ?? 'telephonenumber') ?>" class="field-control">
+                        </div>
+                        <div class="field-group">
+                            <label for="attr_guid" class="field-label">GUID / UUID Attribute</label>
+                            <input type="text" id="attr_guid" name="attr_guid" value="<?= htmlspecialchars($config['attr_map']['guid'] ?? 'entryuuid') ?>" class="field-control">
+                        </div>
+                    </div>
+
+                    <div class="ldap-actions">
+                        <button type="submit" name="action" value="test_connection" class="btn btn--secondary">Test LDAP Connection</button>
+                        <button type="submit" name="action" value="save_config" class="btn">Save Settings to config/ldap.php</button>
                     </div>
                 </form>
             </div>
 
             <?php if (!empty($testLog)): ?>
-                <div class="card" style="margin-top: 1.5rem;">
-                    <h3 style="margin-top: 0; color: #2b6cb0;">Diagnostic Test Output</h3>
-                    <div style="background: #1a202c; color: #68d391; font-family: monospace; padding: 1rem; border-radius: 6px; max-height: 250px; overflow-y: auto;">
+                <div class="card">
+                    <div class="card-head">
+                        <h3>Diagnostic Test Output</h3>
+                    </div>
+                    <div class="console-log-box console-log-box--success">
                         <?php foreach ($testLog as $log): ?>
-                            <div>> <?= htmlspecialchars($log) ?></div>
+                            <div>&gt; <?= htmlspecialchars($log) ?></div>
                         <?php endforeach; ?>
                     </div>
                 </div>
             <?php endif; ?>
-        </div>
-
+        </main>
     </div>
 </div>
 

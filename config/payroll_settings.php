@@ -4,6 +4,6 @@
 return array (
   'pay_frequency' => 'bi_weekly',
   'anchor_start_date' => '2026-01-05',
-  'pay_day_offset' => 4,
+  'pay_day_offset' => 5,
   'overtime_multiplier' => 1.5,
 );

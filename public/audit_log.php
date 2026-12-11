@@ -7,7 +7,11 @@ requireLogin();
 
 if (!hasRole('admin')) {
     http_response_code(403);
-    exit('Access denied: Administrator privileges required.');
+    $pageTitle = 'Access Denied';
+    require_once __DIR__ . '/../includes/header.php';
+    echo '<div class="alert-box alert-box--error"><strong>Access Denied:</strong> Administrator privileges required.</div>';
+    require_once __DIR__ . '/../includes/footer.php';
+    exit;
 }
 
 $pageTitle = 'Audit Trail & Activity Log';
@@ -127,135 +131,151 @@ $logs = $listStmt->fetchAll(PDO::FETCH_ASSOC);
 require_once __DIR__ . '/../includes/header.php';
 ?>
 
-<div class="container" style="max-width: 1280px; margin: 1.5rem auto; padding: 0 1rem;">
-    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
-        <h1>Audit Trail &amp; Activity Log</h1>
-        <span style="color: #555;">Total matching entries: <strong><?= number_format($totalRows) ?></strong></span>
+<div class="audit-page">
+    <div class="page-header">
+        <div>
+            <h2>Audit Trail &amp; Activity Log</h2>
+            <p class="page-subtitle">Review system events, record changes, and security activity.</p>
+        </div>
+        <div class="page-header-actions">
+            <span class="record-count-pill">Total matching entries: <?= number_format($totalRows) ?></span>
+        </div>
     </div>
 
-    <form method="GET" action="audit_log.php" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0.75rem; background: #f8f9fa; padding: 1rem; border-radius: 6px; margin-bottom: 1.25rem;">
-        <div>
-            <label for="actor" style="display:block; font-size:0.85rem; font-weight:600;">User / Employee</label>
-            <input type="text" id="actor" name="actor" value="<?= htmlspecialchars($actorFilter) ?>" placeholder="Username or name" style="width:100%; padding:0.4rem;">
-        </div>
-        <div>
-            <label for="action_type" style="display:block; font-size:0.85rem; font-weight:600;">Action Type</label>
-            <select id="action_type" name="action_type" style="width:100%; padding:0.4rem;">
-                <option value="">All Actions</option>
-                <?php foreach ($actionsList as $act): ?>
-                    <option value="<?= htmlspecialchars($act) ?>" <?= $actionFilter === $act ? 'selected' : '' ?>>
-                        <?= htmlspecialchars($act) ?>
-                    </option>
-                <?php endforeach; ?>
-            </select>
-        </div>
-        <div>
-            <label for="entity_type" style="display:block; font-size:0.85rem; font-weight:600;">Entity Type</label>
-            <select id="entity_type" name="entity_type" style="width:100%; padding:0.4rem;">
-                <option value="">All Entities</option>
-                <?php foreach ($entitiesList as $ent): ?>
-                    <option value="<?= htmlspecialchars($ent) ?>" <?= $entityFilter === $ent ? 'selected' : '' ?>>
-                        <?= htmlspecialchars($ent) ?>
-                    </option>
-                <?php endforeach; ?>
-            </select>
-        </div>
-        <div>
-            <label for="date_from" style="display:block; font-size:0.85rem; font-weight:600;">From Date</label>
-            <input type="date" id="date_from" name="date_from" value="<?= htmlspecialchars($dateFrom) ?>" style="width:100%; padding:0.4rem;">
-        </div>
-        <div>
-            <label for="date_to" style="display:block; font-size:0.85rem; font-weight:600;">To Date</label>
-            <input type="date" id="date_to" name="date_to" value="<?= htmlspecialchars($dateTo) ?>" style="width:100%; padding:0.4rem;">
-        </div>
-        <div style="display: flex; align-items: flex-end; gap: 0.5rem;">
-            <button type="submit" style="padding: 0.45rem 0.9rem; cursor: pointer;">Filter</button>
-            <a href="audit_log.php" style="padding: 0.45rem 0.75rem; text-decoration: none;">Reset</a>
-            <button type="submit" name="export" value="csv" style="padding: 0.45rem 0.75rem; cursor: pointer;">Export CSV</button>
-        </div>
-    </form>
+    <div class="card audit-filter-card">
+        <form method="GET" action="audit_log.php" class="audit-filter-form">
+            <div class="field-group">
+                <label for="actor" class="field-label">User / Employee</label>
+                <input type="text" id="actor" name="actor" value="<?= htmlspecialchars($actorFilter) ?>" placeholder="Username or name" class="field-control">
+            </div>
 
-    <div style="overflow-x: auto;">
-        <table style="width: 100%; border-collapse: collapse; font-size: 0.9rem;">
-            <thead>
-                <tr style="background: #222; color: #fff; text-align: left;">
-                    <th style="padding: 0.6rem;">Time</th>
-                    <th style="padding: 0.6rem;">Actor</th>
-                    <th style="padding: 0.6rem;">Action</th>
-                    <th style="padding: 0.6rem;">Target</th>
-                    <th style="padding: 0.6rem;">Summary</th>
-                    <th style="padding: 0.6rem;">IP</th>
-                    <th style="padding: 0.6rem;">State Diff</th>
-                </tr>
-            </thead>
-            <tbody>
-                <?php if (!$logs): ?>
-                    <tr>
-                        <td colspan="7" style="padding: 1rem; text-align: center; color: #666;">No audit entries match the selected filters.</td>
-                    </tr>
-                <?php else: ?>
-                    <?php foreach ($logs as $row): ?>
-                        <?php
-                        $fullName   = trim(($row['first_name'] ?? '') . ' ' . ($row['last_name'] ?? ''));
-                        $actorLabel = $fullName !== ''
-                            ? ($fullName . ($row['actor_username'] ? ' (' . $row['actor_username'] . ')' : ''))
-                            : ($row['actor_username'] ?? ('User #' . ($row['user_id'] ?? 'system')));
-                        ?>
-                        <tr style="border-bottom: 1px solid #ddd; vertical-align: top;">
-                            <td style="padding: 0.55rem; white-space: nowrap;"><?= htmlspecialchars($row['created_at']) ?></td>
-                            <td style="padding: 0.55rem;"><?= htmlspecialchars($actorLabel) ?></td>
-                            <td style="padding: 0.55rem;"><code><?= htmlspecialchars($row['action_type']) ?></code></td>
-                            <td style="padding: 0.55rem;">
-                                <?= htmlspecialchars($row['entity_type']) ?>
-                                <?php if ($row['entity_id'] !== null && $row['entity_id'] !== ''): ?>
-                                    #<?= htmlspecialchars($row['entity_id']) ?>
-                                <?php endif; ?>
-                            </td>
-                            <td style="padding: 0.55rem;"><?= htmlspecialchars($row['description']) ?></td>
-                            <td style="padding: 0.55rem; white-space: nowrap;"><?= htmlspecialchars($row['ip_address'] ?? '-') ?></td>
-                            <td style="padding: 0.55rem; max-width: 340px;">
-                                <?php if ($row['old_values'] !== null || $row['new_values'] !== null): ?>
-                                    <details>
-                                        <summary style="cursor: pointer;">Inspect JSON</summary>
-                                        <?php if ($row['old_values'] !== null): ?>
-                                            <div style="margin-top: 0.35rem; font-size: 0.78rem;">
-                                                <strong>Before:</strong>
-                                                <pre style="background:#f4f4f4; padding:0.35rem; overflow:auto; margin:0.2rem 0;"><?= htmlspecialchars((string) json_encode(json_decode($row['old_values'], true), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE)) ?></pre>
-                                            </div>
-                                        <?php endif; ?>
-                                        <?php if ($row['new_values'] !== null): ?>
-                                            <div style="margin-top: 0.35rem; font-size: 0.78rem;">
-                                                <strong>After:</strong>
-                                                <pre style="background:#f4f4f4; padding:0.35rem; overflow:auto; margin:0.2rem 0;"><?= htmlspecialchars((string) json_encode(json_decode($row['new_values'], true), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE)) ?></pre>
-                                            </div>
-                                        <?php endif; ?>
-                                    </details>
-                                <?php else: ?>
-                                    <span style="color: #888;">-</span>
-                                <?php endif; ?>
-                            </td>
-                        </tr>
+            <div class="field-group">
+                <label for="action_type" class="field-label">Action Type</label>
+                <select id="action_type" name="action_type" class="field-control">
+                    <option value="">All Actions</option>
+                    <?php foreach ($actionsList as $act): ?>
+                        <option value="<?= htmlspecialchars($act) ?>" <?= $actionFilter === $act ? 'selected' : '' ?>>
+                            <?= htmlspecialchars($act) ?>
+                        </option>
                     <?php endforeach; ?>
-                <?php endif; ?>
-            </tbody>
-        </table>
+                </select>
+            </div>
+
+            <div class="field-group">
+                <label for="entity_type" class="field-label">Entity Type</label>
+                <select id="entity_type" name="entity_type" class="field-control">
+                    <option value="">All Entities</option>
+                    <?php foreach ($entitiesList as $ent): ?>
+                        <option value="<?= htmlspecialchars($ent) ?>" <?= $entityFilter === $ent ? 'selected' : '' ?>>
+                            <?= htmlspecialchars($ent) ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+
+            <div class="field-group">
+                <label for="date_from" class="field-label">From Date</label>
+                <input type="date" id="date_from" name="date_from" value="<?= htmlspecialchars($dateFrom) ?>" class="field-control">
+            </div>
+
+            <div class="field-group">
+                <label for="date_to" class="field-label">To Date</label>
+                <input type="date" id="date_to" name="date_to" value="<?= htmlspecialchars($dateTo) ?>" class="field-control">
+            </div>
+
+            <div class="audit-filter-actions">
+                <button type="submit" class="btn btn--sm">Filter</button>
+                <a href="audit_log.php" class="btn btn--secondary btn--sm">Reset</a>
+                <button type="submit" name="export" value="csv" class="btn btn--secondary btn--sm">Export CSV</button>
+            </div>
+        </form>
     </div>
 
-    <?php if ($totalPages > 1): ?>
-        <?php
-        $queryBase = $_GET;
-        unset($queryBase['page'], $queryBase['export']);
-        ?>
-        <div style="display: flex; gap: 0.5rem; align-items: center; margin-top: 1rem;">
-            <?php if ($page > 1): ?>
-                <a href="audit_log.php?<?= htmlspecialchars(http_build_query($queryBase + ['page' => $page - 1])) ?>">&laquo; Previous</a>
-            <?php endif; ?>
-            <span>Page <strong><?= $page ?></strong> of <strong><?= $totalPages ?></strong></span>
-            <?php if ($page < $totalPages): ?>
-                <a href="audit_log.php?<?= htmlspecialchars(http_build_query($queryBase + ['page' => $page + 1])) ?>">Next &raquo;</a>
-            <?php endif; ?>
+    <div class="card">
+        <div class="table-responsive mobile-card-table-wrap">
+            <table class="mobile-card-table audit-table">
+                <thead>
+                    <tr>
+                        <th>Time</th>
+                        <th>Actor</th>
+                        <th>Action</th>
+                        <th>Target</th>
+                        <th>Summary</th>
+                        <th>IP</th>
+                        <th>State Diff</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php if (!$logs): ?>
+                        <tr>
+                            <td colspan="7" class="empty-state">No audit entries match the selected filters.</td>
+                        </tr>
+                    <?php else: ?>
+                        <?php foreach ($logs as $row): ?>
+                            <?php
+                            $fullName   = trim(($row['first_name'] ?? '') . ' ' . ($row['last_name'] ?? ''));
+                            $actorLabel = $fullName !== ''
+                                ? ($fullName . ($row['actor_username'] ? ' (' . $row['actor_username'] . ')' : ''))
+                                : ($row['actor_username'] ?? ('User #' . ($row['user_id'] ?? 'system')));
+                            ?>
+                            <tr>
+                                <td data-label="Time" class="mobile-card-primary">
+                                    <strong><?= htmlspecialchars($row['created_at']) ?></strong>
+                                </td>
+                                <td data-label="Actor"><?= htmlspecialchars($actorLabel) ?></td>
+                                <td data-label="Action"><code><?= htmlspecialchars($row['action_type']) ?></code></td>
+                                <td data-label="Target">
+                                    <?= htmlspecialchars($row['entity_type']) ?>
+                                    <?php if ($row['entity_id'] !== null && $row['entity_id'] !== ''): ?>
+                                        #<?= htmlspecialchars($row['entity_id']) ?>
+                                    <?php endif; ?>
+                                </td>
+                                <td data-label="Summary"><?= htmlspecialchars($row['description']) ?></td>
+                                <td data-label="IP"><?= htmlspecialchars($row['ip_address'] ?? '-') ?></td>
+                                <td data-label="State Diff" class="audit-diff-cell">
+                                    <?php if ($row['old_values'] !== null || $row['new_values'] !== null): ?>
+                                        <details class="audit-diff-details">
+                                            <summary class="audit-diff-summary">Inspect JSON</summary>
+                                            <?php if ($row['old_values'] !== null): ?>
+                                                <div class="audit-diff-block">
+                                                    <strong>Before:</strong>
+                                                    <pre class="audit-diff-pre"><?= htmlspecialchars((string) json_encode(json_decode($row['old_values'], true), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE)) ?></pre>
+                                                </div>
+                                            <?php endif; ?>
+                                            <?php if ($row['new_values'] !== null): ?>
+                                                <div class="audit-diff-block">
+                                                    <strong>After:</strong>
+                                                    <pre class="audit-diff-pre"><?= htmlspecialchars((string) json_encode(json_decode($row['new_values'], true), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE)) ?></pre>
+                                                </div>
+                                            <?php endif; ?>
+                                        </details>
+                                    <?php else: ?>
+                                        <span class="log-dash">-</span>
+                                    <?php endif; ?>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                    <?php endif; ?>
+                </tbody>
+            </table>
         </div>
-    <?php endif; ?>
+
+        <?php if ($totalPages > 1): ?>
+            <?php
+            $queryBase = $_GET;
+            unset($queryBase['page'], $queryBase['export']);
+            ?>
+            <div class="audit-pagination">
+                <?php if ($page > 1): ?>
+                    <a href="audit_log.php?<?= htmlspecialchars(http_build_query($queryBase + ['page' => $page - 1])) ?>" class="btn btn--secondary btn--sm">&laquo; Previous</a>
+                <?php endif; ?>
+                <span class="audit-page-status">Page <strong><?= $page ?></strong> of <strong><?= $totalPages ?></strong></span>
+                <?php if ($page < $totalPages): ?>
+                    <a href="audit_log.php?<?= htmlspecialchars(http_build_query($queryBase + ['page' => $page + 1])) ?>" class="btn btn--secondary btn--sm">Next &raquo;</a>
+                <?php endif; ?>
+            </div>
+        <?php endif; ?>
+    </div>
 </div>
 
 <?php require_once __DIR__ . '/../includes/footer.php'; ?>

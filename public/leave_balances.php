@@ -8,7 +8,7 @@ if (!hasRole('admin')) {
     http_response_code(403);
     $pageTitle = 'Access Denied';
     require_once __DIR__ . '/../includes/header.php';
-    echo '<div class="container"><div class="alert-danger"><strong>Access Denied:</strong> Admin privileges required.</div></div>';
+    echo '<div class="alert-box alert-box--error"><strong>Access Denied:</strong> Admin privileges required.</div>';
     require_once __DIR__ . '/../includes/footer.php';
     exit;
 }
@@ -71,7 +71,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $oldBal = $oldStmt->fetch(PDO::FETCH_ASSOC) ?: null;
 
             $stmt = $pdo->prepare('
-                UPDATE leave_balances 
+                UPDATE leave_balances
                 SET total_allocated = :allocated, carryover_hours = :carryover, used_hours = :used
                 WHERE balance_id = :id
             ');
@@ -126,7 +126,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $stmt = $pdo->prepare('
                     INSERT INTO leave_balances (employee_id, leave_type_id, fiscal_year, total_allocated, carryover_hours, used_hours)
                     VALUES (:emp_id, :type_id, :year, :allocated, :carryover, :used)
-                    ON DUPLICATE KEY UPDATE 
+                    ON DUPLICATE KEY UPDATE
                         total_allocated = VALUES(total_allocated),
                         carryover_hours = VALUES(carryover_hours),
                         used_hours = VALUES(used_hours)
@@ -179,9 +179,9 @@ if ($editId) {
 
 // Dropdown lookups
 $employees = $pdo->query('
-    SELECT employee_id, first_name, last_name, work_email 
-    FROM employees 
-    WHERE employment_status = "active" 
+    SELECT employee_id, first_name, last_name
+    FROM employees
+    WHERE employment_status = "active"
     ORDER BY last_name ASC, first_name ASC
 ')->fetchAll();
 
@@ -192,7 +192,7 @@ $filterYear = filter_input(INPUT_GET, 'year', FILTER_VALIDATE_INT) ?? (int)date(
 
 // Query active allocations
 $balStmt = $pdo->prepare('
-    SELECT lb.*, e.first_name, e.last_name, e.work_email, lt.type_name, lt.is_paid
+    SELECT lb.*, e.first_name, e.last_name, lt.type_name, lt.is_paid
     FROM leave_balances lb
     JOIN employees e ON lb.employee_id = e.employee_id
     JOIN leave_types lt ON lb.leave_type_id = lt.leave_type_id
@@ -206,93 +206,94 @@ $pageTitle = 'Employee Leave Allocations';
 require_once __DIR__ . '/../includes/header.php';
 ?>
 
-<div class="container">
-    <div class="directory-header">
+<div class="settings-page">
+    <div class="page-header">
         <div>
-            <h2>Employee PTO & Leave Allocations</h2>
-            <p class="subtitle">Assign annual PTO hours, track carryover, and manage individual leave balances.</p>
+            <h2>Employee PTO &amp; Leave Allocations</h2>
+            <p class="page-subtitle">Assign annual PTO hours, track carryover, and manage individual leave balances.</p>
         </div>
     </div>
 
-    <!-- Two-column layout: Left sidebar + Right settings content -->
-    <div style="display: flex; gap: 2rem; align-items: flex-start; margin-top: 1rem; width: 100%;">
-        
-        <!-- LEFT COLUMN: Side Navigation Bar -->
-        <div style="width: 260px; min-width: 260px; flex-shrink: 0;">
-            <?php require_once __DIR__ . '/../includes/settings_sidebar.php'; ?>
-        </div>
+    <div class="settings-layout">
+        <?php require_once __DIR__ . '/../includes/settings_sidebar.php'; ?>
 
-        <!-- RIGHT COLUMN: Leave Balances Management & Table -->
-        <div style="flex: 1 1 auto; min-width: 0;">
-            <?php if ($error): ?><div class="alert-danger" style="margin-bottom: 1rem;"><?= htmlspecialchars($error) ?></div><?php endif; ?>
-            <?php if ($success): ?><div class="alert-success" style="margin-bottom: 1rem;"><?= htmlspecialchars($success) ?></div><?php endif; ?>
+        <main class="settings-content">
+            <?php if ($error): ?>
+                <div class="alert-box alert-box--error"><?= htmlspecialchars($error) ?></div>
+            <?php endif; ?>
+            <?php if ($success): ?>
+                <div class="alert-box alert-box--success"><?= htmlspecialchars($success) ?></div>
+            <?php endif; ?>
 
             <!-- Add / Edit Leave Allocation Form Card -->
-            <div class="card" style="margin-bottom: 1.5rem;">
-                <h3 style="margin-top: 0; color: #2b6cb0;"><?= $editBal ? 'Edit Leave Allocation' : 'Allocate Leave to Employee' ?></h3>
-                <form method="POST" action="leave_balances.php?year=<?= $filterYear ?>">
+            <div class="card">
+                <div class="card-head">
+                    <h3><?= $editBal ? 'Edit Leave Allocation' : 'Allocate Leave to Employee' ?></h3>
+                </div>
+
+                <form method="POST" action="leave_balances.php?year=<?= (int)$filterYear ?>" class="settings-form">
                     <?= csrfField() ?>
                     <input type="hidden" name="action" value="<?= $editBal ? 'update' : 'create' ?>">
                     <?php if ($editBal): ?>
-                        <input type="hidden" name="balance_id" value="<?= $editBal['balance_id'] ?>">
+                        <input type="hidden" name="balance_id" value="<?= (int)$editBal['balance_id'] ?>">
                     <?php endif; ?>
 
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label for="employee_id">Employee *</label>
-                            <select id="employee_id" name="employee_id" required <?= $editBal ? 'disabled' : '' ?>>
+                    <div class="settings-three-col">
+                        <div class="field-group">
+                            <label for="employee_id" class="field-label">Employee *</label>
+                            <select id="employee_id" name="employee_id" required <?= $editBal ? 'disabled' : '' ?> class="field-control">
                                 <option value="">-- Select Employee --</option>
                                 <?php foreach ($employees as $emp): ?>
-                                    <option value="<?= $emp['employee_id'] ?>" <?= ($editBal['employee_id'] ?? '') == $emp['employee_id'] ? 'selected' : '' ?>>
-                                        <?= htmlspecialchars($emp['last_name'] . ', ' . $emp['first_name']) ?> (<?= htmlspecialchars($emp['work_email']) ?>)
+                                    <option value="<?= (int)$emp['employee_id'] ?>" <?= ($editBal['employee_id'] ?? '') == $emp['employee_id'] ? 'selected' : '' ?>>
+                                        <?= htmlspecialchars($emp['last_name'] . ', ' . $emp['first_name']) ?>
                                     </option>
                                 <?php endforeach; ?>
                             </select>
                             <?php if ($editBal): ?>
-                                <input type="hidden" name="employee_id" value="<?= $editBal['employee_id'] ?>">
+                                <input type="hidden" name="employee_id" value="<?= (int)$editBal['employee_id'] ?>">
                             <?php endif; ?>
                         </div>
 
-                        <div class="form-group">
-                            <label for="leave_type_id">Leave Category *</label>
-                            <select id="leave_type_id" name="leave_type_id" required <?= $editBal ? 'disabled' : '' ?>>
+                        <div class="field-group">
+                            <label for="leave_type_id" class="field-label">Leave Category *</label>
+                            <select id="leave_type_id" name="leave_type_id" required <?= $editBal ? 'disabled' : '' ?> class="field-control">
                                 <option value="">-- Select Category --</option>
                                 <?php foreach ($leaveTypes as $lt): ?>
-                                    <option value="<?= $lt['leave_type_id'] ?>" <?= ($editBal['leave_type_id'] ?? '') == $lt['leave_type_id'] ? 'selected' : '' ?>>
+                                    <option value="<?= (int)$lt['leave_type_id'] ?>" <?= ($editBal['leave_type_id'] ?? '') == $lt['leave_type_id'] ? 'selected' : '' ?>>
                                         <?= htmlspecialchars($lt['type_name']) ?> <?= $lt['is_paid'] ? '(Paid)' : '(Unpaid)' ?>
                                     </option>
                                 <?php endforeach; ?>
                             </select>
                             <?php if ($editBal): ?>
-                                <input type="hidden" name="leave_type_id" value="<?= $editBal['leave_type_id'] ?>">
+                                <input type="hidden" name="leave_type_id" value="<?= (int)$editBal['leave_type_id'] ?>">
                             <?php endif; ?>
                         </div>
 
-                        <div class="form-group">
-                            <label for="fiscal_year">Fiscal Year *</label>
-                            <input type="number" id="fiscal_year" name="fiscal_year" required value="<?= htmlspecialchars($editBal['fiscal_year'] ?? $filterYear) ?>">
+                        <div class="field-group">
+                            <label for="fiscal_year" class="field-label">Fiscal Year *</label>
+                            <input type="number" id="fiscal_year" name="fiscal_year" required value="<?= htmlspecialchars((string)($editBal['fiscal_year'] ?? $filterYear)) ?>" class="field-control">
                         </div>
                     </div>
 
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label for="total_allocated">Annual Allocated Hours *</label>
-                            <input type="number" step="0.5" id="total_allocated" name="total_allocated" required value="<?= htmlspecialchars($editBal['total_allocated'] ?? '80.00') ?>">
+                    <div class="settings-three-col">
+                        <div class="field-group">
+                            <label for="total_allocated" class="field-label">Annual Allocated Hours *</label>
+                            <input type="number" step="0.5" id="total_allocated" name="total_allocated" required value="<?= htmlspecialchars((string)($editBal['total_allocated'] ?? '80.00')) ?>" class="field-control">
                         </div>
-                        <div class="form-group">
-                            <label for="carryover_hours">Carryover Hours</label>
-                            <input type="number" step="0.5" id="carryover_hours" name="carryover_hours" value="<?= htmlspecialchars($editBal['carryover_hours'] ?? '0.00') ?>">
+                        <div class="field-group">
+                            <label for="carryover_hours" class="field-label">Carryover Hours</label>
+                            <input type="number" step="0.5" id="carryover_hours" name="carryover_hours" value="<?= htmlspecialchars((string)($editBal['carryover_hours'] ?? '0.00')) ?>" class="field-control">
                         </div>
-                        <div class="form-group">
-                            <label for="used_hours">Used Hours</label>
-                            <input type="number" step="0.5" id="used_hours" name="used_hours" value="<?= htmlspecialchars($editBal['used_hours'] ?? '0.00') ?>">
+                        <div class="field-group">
+                            <label for="used_hours" class="field-label">Used Hours</label>
+                            <input type="number" step="0.5" id="used_hours" name="used_hours" value="<?= htmlspecialchars((string)($editBal['used_hours'] ?? '0.00')) ?>" class="field-control">
                         </div>
                     </div>
 
-                    <div style="display: flex; gap: 0.5rem; margin-top: 1rem;">
-                        <button type="submit" class="btn-submit"><?= $editBal ? 'Save Allocation Changes' : 'Assign Balance' ?></button>
+                    <div class="settings-form-actions">
+                        <button type="submit" class="btn"><?= $editBal ? 'Save Allocation Changes' : 'Assign Balance' ?></button>
                         <?php if ($editBal): ?>
-                            <a href="leave_balances.php?year=<?= $filterYear ?>" class="btn-reset" style="text-align: center; text-decoration: none;">Cancel</a>
+                            <a href="leave_balances.php?year=<?= (int)$filterYear ?>" class="btn btn--secondary">Cancel</a>
                         <?php endif; ?>
                     </div>
                 </form>
@@ -300,11 +301,11 @@ require_once __DIR__ . '/../includes/header.php';
 
             <!-- Existing Allocations Table Card -->
             <div class="card">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
-                    <h3 style="margin: 0; color: #2b6cb0;">Allocated Balances (<?= $filterYear ?>)</h3>
-                    <form method="GET" action="leave_balances.php" style="margin: 0;">
-                        <label for="year" style="font-weight: 600; margin-right: 0.5rem;">Fiscal Year:</label>
-                        <select id="year" name="year" onchange="this.form.submit()" style="padding: 0.3rem 0.5rem;">
+                <div class="card-head leave-bal-head">
+                    <h3>Allocated Balances (<?= (int)$filterYear ?>)</h3>
+                    <form method="GET" action="leave_balances.php" class="inline-form leave-year-form">
+                        <label for="year" class="field-label leave-year-label">Fiscal Year:</label>
+                        <select id="year" name="year" onchange="this.form.submit()" class="field-control field-control--compact">
                             <?php for ($y = date('Y') - 1; $y <= date('Y') + 2; $y++): ?>
                                 <option value="<?= $y ?>" <?= $filterYear == $y ? 'selected' : '' ?>><?= $y ?></option>
                             <?php endfor; ?>
@@ -312,8 +313,8 @@ require_once __DIR__ . '/../includes/header.php';
                     </form>
                 </div>
 
-                <div class="table-responsive">
-                    <table class="table">
+                <div class="table-responsive mobile-card-table-wrap">
+                    <table class="mobile-card-table">
                         <thead>
                             <tr>
                                 <th>Employee</th>
@@ -322,32 +323,31 @@ require_once __DIR__ . '/../includes/header.php';
                                 <th>Carryover</th>
                                 <th>Used</th>
                                 <th>Remaining</th>
-                                <th>Actions</th>
+                                <th class="col-actions-right">Actions</th>
                             </tr>
                         </thead>
                         <tbody>
                             <?php if (!empty($balances)): ?>
-                                <?php foreach ($balances as $b): 
+                                <?php foreach ($balances as $b):
                                     $remaining = ($b['total_allocated'] + $b['carryover_hours']) - $b['used_hours'];
                                 ?>
                                     <tr>
-                                        <td>
-                                            <strong><?= htmlspecialchars($b['first_name'] . ' ' . $b['last_name']) ?></strong><br>
-                                            <small style="color: #718096;"><?= htmlspecialchars($b['work_email']) ?></small>
+                                        <td data-label="Employee" class="mobile-card-primary">
+                                            <strong><?= htmlspecialchars($b['last_name'] . ', ' . $b['first_name']) ?></strong>
                                         </td>
-                                        <td><?= htmlspecialchars($b['type_name']) ?></td>
-                                        <td><?= number_format($b['total_allocated'], 1) ?> hrs</td>
-                                        <td><?= number_format($b['carryover_hours'], 1) ?> hrs</td>
-                                        <td><?= number_format($b['used_hours'], 1) ?> hrs</td>
-                                        <td><strong><?= number_format($remaining, 1) ?> hrs</strong></td>
-                                        <td>
-                                            <div style="display: flex; gap: 0.5rem; align-items: center;">
-                                                <a href="leave_balances.php?edit_id=<?= $b['balance_id'] ?>&year=<?= $filterYear ?>" class="btn-reset" style="font-size: 0.8rem; padding: 0.25rem 0.6rem; text-decoration: none;">Edit</a>
-                                                <form method="POST" action="leave_balances.php?year=<?= $filterYear ?>" onsubmit="return confirm('Delete this balance record?');" style="margin: 0;">
+                                        <td data-label="Category"><?= htmlspecialchars($b['type_name']) ?></td>
+                                        <td data-label="Allocated"><?= number_format((float)$b['total_allocated'], 1) ?> hrs</td>
+                                        <td data-label="Carryover"><?= number_format((float)$b['carryover_hours'], 1) ?> hrs</td>
+                                        <td data-label="Used"><?= number_format((float)$b['used_hours'], 1) ?> hrs</td>
+                                        <td data-label="Remaining"><strong><?= number_format((float)$remaining, 1) ?> hrs</strong></td>
+                                        <td data-label="Actions" class="col-actions-right">
+                                            <div class="action-btn-group">
+                                                <a href="leave_balances.php?edit_id=<?= (int)$b['balance_id'] ?>&year=<?= (int)$filterYear ?>" class="btn btn--secondary btn--sm">Edit</a>
+                                                <form method="POST" action="leave_balances.php?year=<?= (int)$filterYear ?>" onsubmit="return confirm('Delete this balance record?');" class="inline-form">
                                                     <?= csrfField() ?>
                                                     <input type="hidden" name="action" value="delete">
-                                                    <input type="hidden" name="balance_id" value="<?= $b['balance_id'] ?>">
-                                                    <button type="submit" style="background: #e53e3e; color: white; border: none; padding: 0.25rem 0.6rem; border-radius: 4px; font-size: 0.8rem; cursor: pointer;">Delete</button>
+                                                    <input type="hidden" name="balance_id" value="<?= (int)$b['balance_id'] ?>">
+                                                    <button type="submit" class="btn btn--danger btn--sm">Delete</button>
                                                 </form>
                                             </div>
                                         </td>
@@ -355,15 +355,14 @@ require_once __DIR__ . '/../includes/header.php';
                                 <?php endforeach; ?>
                             <?php else: ?>
                                 <tr>
-                                    <td colspan="7" style="text-align: center; color: #a0aec0;">No leave balances allocated for fiscal year <?= $filterYear ?>.</td>
+                                    <td colspan="7" class="empty-state">No leave balances allocated for fiscal year <?= (int)$filterYear ?>.</td>
                                 </tr>
                             <?php endif; ?>
                         </tbody>
                     </table>
                 </div>
             </div>
-        </div>
-
+        </main>
     </div>
 </div>
 

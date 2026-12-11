@@ -8,7 +8,7 @@ if (!hasRole('admin')) {
     http_response_code(403);
     $pageTitle = 'Access Denied';
     require_once __DIR__ . '/../includes/header.php';
-    echo '<div class="container"><div class="alert-danger"><strong>Access Denied:</strong> Admin privileges required.</div></div>';
+    echo '<div class="alert-box alert-box--error"><strong>Access Denied:</strong> Admin privileges required.</div>';
     require_once __DIR__ . '/../includes/footer.php';
     exit;
 }
@@ -123,7 +123,7 @@ if ($editId) {
 
 // Query all leave types with count of active requests/balances
 $leaveTypes = $pdo->query('
-    SELECT lt.*, 
+    SELECT lt.*,
            COUNT(DISTINCT lr.request_id) AS request_count,
            COUNT(DISTINCT lb.balance_id) AS balance_count
     FROM leave_types lt
@@ -137,54 +137,58 @@ $pageTitle = 'PTO & Time Off Settings';
 require_once __DIR__ . '/../includes/header.php';
 ?>
 
-<div class="container">
-    <div class="directory-header">
+<div class="settings-page">
+    <div class="page-header">
         <div>
-            <h2>PTO & Time Off Category Settings</h2>
-            <p class="subtitle">Configure paid time off, sick leave, bereavement, and unpaid leave policy rules.</p>
+            <h2>PTO &amp; Time Off Category Settings</h2>
+            <p class="page-subtitle">Configure paid time off, sick leave, bereavement, and unpaid leave policy rules.</p>
         </div>
     </div>
 
-    <!-- Two-column layout: Left sidebar + Right settings content -->
-    <div style="display: flex; gap: 2rem; align-items: flex-start; margin-top: 1rem; width: 100%;">
-        
-        <!-- LEFT COLUMN: Side Navigation Bar -->
-        <div style="width: 260px; min-width: 260px; flex-shrink: 0;">
-            <?php require_once __DIR__ . '/../includes/settings_sidebar.php'; ?>
-        </div>
+    <div class="settings-layout">
+        <?php require_once __DIR__ . '/../includes/settings_sidebar.php'; ?>
 
-        <!-- RIGHT COLUMN: Time Off Settings & Table -->
-        <div style="flex: 1 1 auto; min-width: 0;">
-            <?php if ($error): ?><div class="alert-danger" style="margin-bottom: 1rem;"><?= htmlspecialchars($error) ?></div><?php endif; ?>
-            <?php if ($success): ?><div class="alert-success" style="margin-bottom: 1rem;"><?= htmlspecialchars($success) ?></div><?php endif; ?>
+        <main class="settings-content">
+            <?php if ($error): ?>
+                <div class="alert-box alert-box--error"><?= htmlspecialchars($error) ?></div>
+            <?php endif; ?>
+            <?php if ($success): ?>
+                <div class="alert-box alert-box--success"><?= htmlspecialchars($success) ?></div>
+            <?php endif; ?>
 
             <!-- Add / Edit Leave Type Form Card -->
-            <div class="card" style="margin-bottom: 1.5rem;">
-                <h3 style="margin-top: 0; color: #2b6cb0;"><?= $editType ? 'Edit Time Off Category' : 'Add Time Off Category' ?></h3>
-                <form method="POST" action="leave_types.php">
+            <div class="card">
+                <div class="card-head">
+                    <h3><?= $editType ? 'Edit Time Off Category' : 'Add Time Off Category' ?></h3>
+                </div>
+
+                <form method="POST" action="leave_types.php" class="settings-form">
                     <?= csrfField() ?>
                     <input type="hidden" name="action" value="<?= $editType ? 'update' : 'create' ?>">
                     <?php if ($editType): ?>
-                        <input type="hidden" name="leave_type_id" value="<?= $editType['leave_type_id'] ?>">
+                        <input type="hidden" name="leave_type_id" value="<?= (int)$editType['leave_type_id'] ?>">
                     <?php endif; ?>
 
-                    <div class="form-row">
-                        <div class="form-group" style="flex: 2;">
-                            <label for="type_name">Category Name *</label>
-                            <input type="text" id="type_name" name="type_name" required value="<?= htmlspecialchars($editType['type_name'] ?? '') ?>" placeholder="e.g. Paid Time Off (PTO), Sick Leave, Floating Holiday">
+                    <div class="leave-type-row">
+                        <div class="field-group leave-type-name-field">
+                            <label for="type_name" class="field-label">Category Name *</label>
+                            <input type="text" id="type_name" name="type_name" required value="<?= htmlspecialchars($editType['type_name'] ?? '') ?>" placeholder="e.g. Paid Time Off (PTO), Sick Leave, Floating Holiday" class="field-control">
                         </div>
-                        <div class="form-group" style="flex: 1; display: flex; align-items: flex-end; padding-bottom: 0.5rem;">
-                            <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer; font-weight: 600;">
+                        <div class="field-group leave-type-paid-field">
+                            <label class="selection-card selection-card--compact">
                                 <input type="checkbox" name="is_paid" value="1" <?= (!isset($editType['is_paid']) || $editType['is_paid']) ? 'checked' : '' ?>>
-                                <span>Paid Leave</span>
+                                <span class="selection-card-body">
+                                    <span class="selection-card-title">Paid Leave</span>
+                                    <span class="selection-card-desc">Counts as paid time off</span>
+                                </span>
                             </label>
                         </div>
                     </div>
 
-                    <div style="display: flex; gap: 0.5rem; margin-top: 1rem;">
-                        <button type="submit" class="btn-submit"><?= $editType ? 'Save Changes' : 'Create Category' ?></button>
+                    <div class="settings-form-actions">
+                        <button type="submit" class="btn"><?= $editType ? 'Save Changes' : 'Create Category' ?></button>
                         <?php if ($editType): ?>
-                            <a href="leave_types.php" class="btn-reset" style="text-align: center; text-decoration: none;">Cancel</a>
+                            <a href="leave_types.php" class="btn btn--secondary">Cancel</a>
                         <?php endif; ?>
                     </div>
                 </form>
@@ -192,44 +196,49 @@ require_once __DIR__ . '/../includes/header.php';
 
             <!-- Existing Leave Categories Card -->
             <div class="card">
-                <h3 style="margin-top: 0; color: #2b6cb0;">Configured Time Off Categories</h3>
-                <div class="table-responsive">
-                    <table class="table">
+                <div class="card-head">
+                    <h3>Configured Time Off Categories</h3>
+                </div>
+
+                <div class="table-responsive mobile-card-table-wrap">
+                    <table class="mobile-card-table">
                         <thead>
                             <tr>
                                 <th>ID</th>
                                 <th>Category Name</th>
                                 <th>Type</th>
                                 <th>Active Allocations / Requests</th>
-                                <th>Actions</th>
+                                <th class="col-actions-right">Actions</th>
                             </tr>
                         </thead>
                         <tbody>
                             <?php if (!empty($leaveTypes)): ?>
                                 <?php foreach ($leaveTypes as $lt): ?>
                                     <tr>
-                                        <td><?= $lt['leave_type_id'] ?></td>
-                                        <td><strong><?= htmlspecialchars($lt['type_name']) ?></strong></td>
-                                        <td>
+                                        <td data-label="ID"><?= (int)$lt['leave_type_id'] ?></td>
+                                        <td data-label="Category Name" class="mobile-card-primary">
+                                            <strong><?= htmlspecialchars($lt['type_name']) ?></strong>
+                                        </td>
+                                        <td data-label="Type">
                                             <?php if ($lt['is_paid']): ?>
-                                                <span class="badge badge-active">Paid</span>
+                                                <span class="status-badge status-badge--success">Paid</span>
                                             <?php else: ?>
-                                                <span class="badge badge-manager" style="background: #edf2f7; color: #4a5568;">Unpaid</span>
+                                                <span class="status-badge status-badge--neutral">Unpaid</span>
                                             <?php endif; ?>
                                         </td>
-                                        <td>
-                                            <small style="color: #718096;">
-                                                <?= $lt['balance_count'] ?> balance entries / <?= $lt['request_count'] ?> requests
-                                            </small>
+                                        <td data-label="Active Allocations / Requests">
+                                            <span class="settings-subtext">
+                                                <?= (int)$lt['balance_count'] ?> balance entries / <?= (int)$lt['request_count'] ?> requests
+                                            </span>
                                         </td>
-                                        <td>
-                                            <div style="display: flex; gap: 0.5rem; align-items: center;">
-                                                <a href="leave_types.php?edit_id=<?= $lt['leave_type_id'] ?>" class="btn-reset" style="font-size: 0.8rem; padding: 0.25rem 0.6rem; text-decoration: none;">Edit</a>
-                                                <form method="POST" action="leave_types.php" onsubmit="return confirm('Are you sure you want to delete this leave category?');" style="margin: 0;">
+                                        <td data-label="Actions" class="col-actions-right">
+                                            <div class="action-btn-group">
+                                                <a href="leave_types.php?edit_id=<?= (int)$lt['leave_type_id'] ?>" class="btn btn--secondary btn--sm">Edit</a>
+                                                <form method="POST" action="leave_types.php" onsubmit="return confirm('Are you sure you want to delete this leave category?');" class="inline-form">
                                                     <?= csrfField() ?>
                                                     <input type="hidden" name="action" value="delete">
-                                                    <input type="hidden" name="leave_type_id" value="<?= $lt['leave_type_id'] ?>">
-                                                    <button type="submit" style="background: #e53e3e; color: white; border: none; padding: 0.25rem 0.6rem; border-radius: 4px; font-size: 0.8rem; cursor: pointer;">Delete</button>
+                                                    <input type="hidden" name="leave_type_id" value="<?= (int)$lt['leave_type_id'] ?>">
+                                                    <button type="submit" class="btn btn--danger btn--sm">Delete</button>
                                                 </form>
                                             </div>
                                         </td>
@@ -237,16 +246,13 @@ require_once __DIR__ . '/../includes/header.php';
                                 <?php endforeach; ?>
                             <?php else: ?>
                                 <tr>
-                                    <td colspan="5" style="text-align: center; color: #a0aec0;">No time off categories configured yet.</td>
+                                    <td colspan="5" class="empty-state">No time off categories configured yet.</td>
                                 </tr>
                             <?php endif; ?>
                         </tbody>
                     </table>
                 </div>
             </div>
-        </div>
-
+        </main>
     </div>
 </div>
-
-<?php require_once __DIR__ . '/../includes/footer.php'; ?>

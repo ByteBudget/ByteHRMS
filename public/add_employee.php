@@ -8,7 +8,7 @@ if (!hasRole('admin') && !hasRole('hr_specialist')) {
     http_response_code(403);
     $pageTitle = 'Access Denied';
     require_once __DIR__ . '/../includes/header.php';
-    echo '<div class="container"><div class="alert-danger"><strong>Access Denied:</strong> Admin or HR privileges required to add employees.</div></div>';
+    echo '<div class="alert-box alert-box--error"><strong>Access Denied:</strong> Admin or HR privileges required to add employees.</div>';
     require_once __DIR__ . '/../includes/footer.php';
     exit;
 }
@@ -98,7 +98,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             // Step B: Insert Employee Record
             $encryptedPhone = $phoneNumber !== '' ? encryptField($phoneNumber) : '';
             $insEmp = $pdo->prepare('
-                INSERT INTO employees 
+                INSERT INTO employees
                 (user_id, first_name, last_name, work_email, phone_number, department_id, position_id, manager_id, location_id, hire_date, employment_status, employment_type)
                 VALUES (:user_id, :first_name, :last_name, :work_email, :phone_number, :department_id, :position_id, :manager_id, :location_id, :hire_date, :status, :type)
             ');
@@ -191,63 +191,67 @@ $pageTitle = 'Add New Employee';
 require_once __DIR__ . '/../includes/header.php';
 ?>
 
-<div class="container" style="max-width: 950px; margin: 0 auto; padding: 0 1rem 2rem;">
-    <div class="directory-header" style="margin-top: 1.5rem; margin-bottom: 1.5rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap;">
+<div class="add-emp-page">
+    <div class="page-header">
         <div>
             <h2>Add New Employee</h2>
-            <p class="subtitle">Onboard a staff member, establish position assignment, initial salary, and login credentials.</p>
+            <p class="page-subtitle">Onboard a staff member, establish position assignment, initial salary, and login credentials.</p>
         </div>
-        <div>
-            <a href="employees.php" class="btn-reset" style="text-decoration: none; padding: 0.5rem 0.9rem;">← Back to Directory</a>
+        <div class="page-header-actions">
+            <a href="employees.php" class="btn btn--secondary btn--sm">&larr; Back to Directory</a>
         </div>
     </div>
 
-    <?php if ($error): ?><div class="alert-danger" style="margin-bottom: 1rem;"><?= htmlspecialchars($error) ?></div><?php endif; ?>
-    <?php if ($success): ?><div class="alert-success" style="margin-bottom: 1rem;"><?= htmlspecialchars($success) ?></div><?php endif; ?>
+    <?php if ($error): ?>
+        <div class="alert-box alert-box--error"><?= htmlspecialchars($error) ?></div>
+    <?php endif; ?>
+    <?php if ($success): ?>
+        <div class="alert-box alert-box--success"><?= htmlspecialchars($success) ?></div>
+    <?php endif; ?>
 
     <div class="card">
-        <form method="POST" action="add_employee.php">
+        <form method="POST" action="add_employee.php" class="add-emp-form">
             <?= csrfField() ?>
-            
-            <h3 style="margin-top: 0; color: #2b6cb0; border-bottom: 2px solid #edf2f7; padding-bottom: 0.5rem; margin-bottom: 1.25rem;">1. Personal Details</h3>
-            
-            <div class="form-row" style="display: flex; gap: 1rem; margin-bottom: 1.25rem; flex-wrap: wrap;">
-                <div class="form-group" style="flex: 1; min-width: 220px;">
-                    <label for="first_name" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">First Name *</label>
-                    <input type="text" id="first_name" name="first_name" required value="<?= htmlspecialchars($_POST['first_name'] ?? '') ?>" style="width: 100%; padding: 0.55rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+
+            <h3 class="edit-emp-section-title">1. Personal Details</h3>
+
+            <div class="edit-emp-two-col">
+                <div class="field-group">
+                    <label for="first_name" class="field-label">First Name *</label>
+                    <input type="text" id="first_name" name="first_name" required value="<?= htmlspecialchars($_POST['first_name'] ?? '') ?>" class="field-control">
                 </div>
-                <div class="form-group" style="flex: 1; min-width: 220px;">
-                    <label for="last_name" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">Last Name *</label>
-                    <input type="text" id="last_name" name="last_name" required value="<?= htmlspecialchars($_POST['last_name'] ?? '') ?>" style="width: 100%; padding: 0.55rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+                <div class="field-group">
+                    <label for="last_name" class="field-label">Last Name *</label>
+                    <input type="text" id="last_name" name="last_name" required value="<?= htmlspecialchars($_POST['last_name'] ?? '') ?>" class="field-control">
                 </div>
             </div>
 
-            <div class="form-row" style="display: flex; gap: 1rem; margin-bottom: 1.5rem; flex-wrap: wrap;">
-                <div class="form-group" style="flex: 1; min-width: 220px;">
-                    <label for="work_email" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">Work Email Address *</label>
-                    <input type="email" id="work_email" name="work_email" required value="<?= htmlspecialchars($_POST['work_email'] ?? '') ?>" style="width: 100%; padding: 0.55rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+            <div class="edit-emp-two-col">
+                <div class="field-group">
+                    <label for="work_email" class="field-label">Work Email Address *</label>
+                    <input type="email" id="work_email" name="work_email" required value="<?= htmlspecialchars($_POST['work_email'] ?? '') ?>" class="field-control">
                 </div>
-                <div class="form-group" style="flex: 1; min-width: 220px;">
-                    <label for="phone_number" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">Phone Number</label>
-                    <input type="text" id="phone_number" name="phone_number" value="<?= htmlspecialchars($_POST['phone_number'] ?? '') ?>" style="width: 100%; padding: 0.55rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+                <div class="field-group">
+                    <label for="phone_number" class="field-label">Phone Number</label>
+                    <input type="text" id="phone_number" name="phone_number" value="<?= htmlspecialchars($_POST['phone_number'] ?? '') ?>" class="field-control">
                 </div>
             </div>
 
-            <h3 style="color: #2b6cb0; border-bottom: 2px solid #edf2f7; padding-bottom: 0.5rem; margin-bottom: 1.25rem;">2. Organization & Placement</h3>
-            
-            <div class="form-row" style="display: flex; gap: 1rem; margin-bottom: 1.25rem; flex-wrap: wrap;">
-                <div class="form-group" style="flex: 1; min-width: 220px;">
-                    <label for="department_id" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">Department</label>
-                    <select id="department_id" name="department_id" style="width: 100%; padding: 0.55rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+            <h3 class="edit-emp-section-title">2. Organization &amp; Placement</h3>
+
+            <div class="edit-emp-two-col">
+                <div class="field-group">
+                    <label for="department_id" class="field-label">Department</label>
+                    <select id="department_id" name="department_id" class="field-control">
                         <option value="">-- Unassigned --</option>
                         <?php foreach ($departments as $d): ?>
                             <option value="<?= $d['department_id'] ?>"><?= htmlspecialchars($d['department_name']) ?></option>
                         <?php endforeach; ?>
                     </select>
                 </div>
-                <div class="form-group" style="flex: 1; min-width: 220px;">
-                    <label for="position_id" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">Job Position</label>
-                    <select id="position_id" name="position_id" style="width: 100%; padding: 0.55rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+                <div class="field-group">
+                    <label for="position_id" class="field-label">Job Position</label>
+                    <select id="position_id" name="position_id" class="field-control">
                         <option value="">-- Unassigned --</option>
                         <?php foreach ($positions as $p): ?>
                             <option value="<?= $p['position_id'] ?>"><?= htmlspecialchars($p['job_title']) ?></option>
@@ -256,19 +260,19 @@ require_once __DIR__ . '/../includes/header.php';
                 </div>
             </div>
 
-            <div class="form-row" style="display: flex; gap: 1rem; margin-bottom: 1.5rem; flex-wrap: wrap;">
-                <div class="form-group" style="flex: 1; min-width: 220px;">
-                    <label for="manager_id" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">Reporting Manager</label>
-                    <select id="manager_id" name="manager_id" style="width: 100%; padding: 0.55rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+            <div class="edit-emp-two-col">
+                <div class="field-group">
+                    <label for="manager_id" class="field-label">Reporting Manager</label>
+                    <select id="manager_id" name="manager_id" class="field-control">
                         <option value="">-- No Manager --</option>
                         <?php foreach ($managers as $m): ?>
                             <option value="<?= $m['employee_id'] ?>"><?= htmlspecialchars($m['first_name'] . ' ' . $m['last_name']) ?></option>
                         <?php endforeach; ?>
                     </select>
                 </div>
-                <div class="form-group" style="flex: 1; min-width: 220px;">
-                    <label for="location_id" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">Work Location</label>
-                    <select id="location_id" name="location_id" style="width: 100%; padding: 0.55rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+                <div class="field-group">
+                    <label for="location_id" class="field-label">Work Location</label>
+                    <select id="location_id" name="location_id" class="field-control">
                         <option value="">-- Unassigned --</option>
                         <?php foreach ($locations as $loc): ?>
                             <option value="<?= $loc['location_id'] ?>"><?= htmlspecialchars($loc['location_name']) ?></option>
@@ -277,47 +281,47 @@ require_once __DIR__ . '/../includes/header.php';
                 </div>
             </div>
 
-            <h3 style="color: #2b6cb0; border-bottom: 2px solid #edf2f7; padding-bottom: 0.5rem; margin-bottom: 1.25rem;">3. Employment & Initial Pay</h3>
-            
-            <div class="form-row" style="display: flex; gap: 1rem; margin-bottom: 1.25rem; flex-wrap: wrap;">
-                <div class="form-group" style="flex: 1; min-width: 220px;">
-                    <label for="employment_status" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">Employment Status *</label>
-                    <select id="employment_status" name="employment_status" required style="width: 100%; padding: 0.55rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+            <h3 class="edit-emp-section-title">3. Employment &amp; Initial Pay</h3>
+
+            <div class="add-emp-three-col">
+                <div class="field-group">
+                    <label for="employment_status" class="field-label">Employment Status *</label>
+                    <select id="employment_status" name="employment_status" required class="field-control">
                         <option value="active" selected>Active</option>
                         <option value="on_leave">On Leave</option>
                     </select>
                 </div>
-                <div class="form-group" style="flex: 1; min-width: 220px;">
-                    <label for="employment_type" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">Employment Type *</label>
-                    <select id="employment_type" name="employment_type" required style="width: 100%; padding: 0.55rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+                <div class="field-group">
+                    <label for="employment_type" class="field-label">Employment Type *</label>
+                    <select id="employment_type" name="employment_type" required class="field-control">
                         <option value="full_time" selected>Full Time</option>
                         <option value="part_time">Part Time</option>
                         <option value="contractor">Contractor</option>
                     </select>
                 </div>
-                <div class="form-group" style="flex: 1; min-width: 220px;">
-                    <label for="hire_date" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">Hire Date *</label>
-                    <input type="date" id="hire_date" name="hire_date" required value="<?= date('Y-m-d') ?>" style="width: 100%; padding: 0.55rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+                <div class="field-group">
+                    <label for="hire_date" class="field-label">Hire Date *</label>
+                    <input type="date" id="hire_date" name="hire_date" required value="<?= date('Y-m-d') ?>" class="field-control">
                 </div>
             </div>
 
-            <div class="form-row" style="display: flex; gap: 1rem; margin-bottom: 1.5rem; flex-wrap: wrap;">
-                <div class="form-group" style="flex: 1; min-width: 200px;">
-                    <label for="pay_type_id" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">Pay Model</label>
-                    <select id="pay_type_id" name="pay_type_id" style="width: 100%; padding: 0.55rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+            <div class="add-emp-three-col">
+                <div class="field-group">
+                    <label for="pay_type_id" class="field-label">Pay Model</label>
+                    <select id="pay_type_id" name="pay_type_id" class="field-control">
                         <option value="">-- Select Model --</option>
                         <?php foreach ($payTypes as $pt): ?>
                             <option value="<?= $pt['pay_type_id'] ?>"><?= htmlspecialchars($pt['type_name']) ?></option>
                         <?php endforeach; ?>
                     </select>
                 </div>
-                <div class="form-group" style="flex: 1; min-width: 200px;">
-                    <label for="pay_rate" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">Starting Pay Rate / Salary ($)</label>
-                    <input type="number" step="0.01" min="0" id="pay_rate" name="pay_rate" placeholder="e.g. 25.50 or 65000.00" style="width: 100%; padding: 0.55rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+                <div class="field-group">
+                    <label for="pay_rate" class="field-label">Starting Pay Rate / Salary ($)</label>
+                    <input type="number" step="0.01" min="0" id="pay_rate" name="pay_rate" placeholder="e.g. 25.50 or 65000.00" class="field-control">
                 </div>
-                <div class="form-group" style="flex: 1; min-width: 200px;">
-                    <label for="pay_frequency" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">Pay Frequency</label>
-                    <select id="pay_frequency" name="pay_frequency" style="width: 100%; padding: 0.55rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+                <div class="field-group">
+                    <label for="pay_frequency" class="field-label">Pay Frequency</label>
+                    <select id="pay_frequency" name="pay_frequency" class="field-control">
                         <option value="hourly">Hourly</option>
                         <option value="weekly">Weekly</option>
                         <option value="bi_weekly" selected>Bi-Weekly</option>
@@ -327,93 +331,87 @@ require_once __DIR__ . '/../includes/header.php';
                 </div>
             </div>
 
-            <!-- STYLED TOGGLE CARDS: USER ACCOUNT PROVISIONING -->
-            <h3 style="color: #2b6cb0; border-bottom: 2px solid #edf2f7; padding-bottom: 0.5rem; margin-bottom: 1.25rem;">4. Portal User Account Provisioning</h3>
-            
-            <div style="margin-bottom: 1.5rem;">
-                <label style="font-weight: 600; font-size: 0.85rem; color: #4a5568; margin-bottom: 0.5rem; display: block;">Create Portal Login Credentials *</label>
-                
-                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem;">
-                    
-                    <label style="display: flex; align-items: flex-start; gap: 0.75rem; background: #ebf8ff; border: 2px solid #3182ce; padding: 0.9rem; border-radius: 6px; cursor: pointer; transition: all 0.2s;" id="label_create_yes">
-                        <input type="radio" name="create_user_account" value="1" checked onchange="toggleUserAccountSection()" style="margin-top: 0.2rem;">
-                        <div>
-                            <strong style="color: #2b6cb0; font-size: 0.9rem; display: block;">Create Portal User Account</strong>
-                            <span style="font-size: 0.8rem; color: #718096; display: block; margin-top: 0.15rem;">Provision login credentials for time clocking, leave requests, and portal dashboard access.</span>
-                        </div>
+            <!-- USER ACCOUNT PROVISIONING -->
+            <h3 class="edit-emp-section-title">4. Portal User Account Provisioning</h3>
+
+            <div class="field-group">
+                <span class="field-label">Create Portal Login Credentials *</span>
+
+                <div class="choice-card-grid">
+                    <label class="choice-card is-selected" id="label_create_yes">
+                        <input type="radio" name="create_user_account" value="1" checked onchange="toggleUserAccountSection()">
+                        <span class="choice-card-body">
+                            <strong class="choice-card-title">Create Portal User Account</strong>
+                            <span class="choice-card-desc">Provision login credentials for time clocking, leave requests, and portal dashboard access.</span>
+                        </span>
                     </label>
 
-                    <label style="display: flex; align-items: flex-start; gap: 0.75rem; background: #f8fafc; border: 2px solid #e2e8f0; padding: 0.9rem; border-radius: 6px; cursor: pointer; transition: all 0.2s;" id="label_create_no">
-                        <input type="radio" name="create_user_account" value="0" onchange="toggleUserAccountSection()" style="margin-top: 0.2rem;">
-                        <div>
-                            <strong style="color: #2d3748; font-size: 0.9rem; display: block;">Directory Entry Only</strong>
-                            <span style="font-size: 0.8rem; color: #718096; display: block; margin-top: 0.15rem;">Add to directory without creating a web login account (can be provisioned later).</span>
-                        </div>
+                    <label class="choice-card" id="label_create_no">
+                        <input type="radio" name="create_user_account" value="0" onchange="toggleUserAccountSection()">
+                        <span class="choice-card-body">
+                            <strong class="choice-card-title">Directory Entry Only</strong>
+                            <span class="choice-card-desc">Add to directory without creating a web login account (can be provisioned later).</span>
+                        </span>
                     </label>
-
                 </div>
             </div>
 
             <!-- PROVISIONING FIELDS CONTAINER -->
-            <div id="user_account_fields" style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 1.25rem; margin-bottom: 1.5rem;">
-                
-                <div class="form-row" style="display: flex; gap: 1rem; margin-bottom: 1.25rem; flex-wrap: wrap;">
-                    <div class="form-group" style="flex: 1; min-width: 220px;">
-                        <label for="username" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">Portal Username *</label>
-                        <input type="text" id="username" name="username" placeholder="e.g. jdoe" style="width: 100%; padding: 0.55rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+            <div id="user_account_fields" class="add-emp-provision-box">
+                <div class="edit-emp-two-col">
+                    <div class="field-group">
+                        <label for="username" class="field-label">Portal Username *</label>
+                        <input type="text" id="username" name="username" placeholder="e.g. jdoe" class="field-control">
                     </div>
-                    <div class="form-group" style="flex: 1; min-width: 220px;">
-                        <label for="password" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">Initial Password *</label>
-                        <input type="password" id="password" name="password" placeholder="••••••••" style="width: 100%; padding: 0.55rem; border: 1px solid #cbd5e0; border-radius: 4px;">
+                    <div class="field-group">
+                        <label for="password" class="field-label">Initial Password *</label>
+                        <input type="password" id="password" name="password" placeholder="Enter initial password" class="field-control">
                     </div>
                 </div>
 
                 <!-- Account Status Cards -->
-                <div style="margin-bottom: 1.25rem;">
-                    <label style="font-weight: 600; font-size: 0.85rem; color: #4a5568; margin-bottom: 0.5rem; display: block;">Account Status *</label>
-                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0.85rem;">
-                        
-                        <label style="display: flex; align-items: flex-start; gap: 0.75rem; background: #ebf8ff; border: 2px solid #3182ce; padding: 0.8rem; border-radius: 6px; cursor: pointer;" id="label_acc_act">
-                            <input type="radio" name="is_active_account" value="1" checked onchange="updateAccountStateStyles()" style="margin-top: 0.2rem;">
-                            <div>
-                                <strong style="color: #2b6cb0; font-size: 0.88rem; display: block;">Active Portal Access</strong>
-                                <span style="font-size: 0.78rem; color: #718096; display: block; margin-top: 0.15rem;">Allow employee to sign in immediately upon setup.</span>
-                            </div>
+                <div class="field-group">
+                    <span class="field-label">Account Status *</span>
+                    <div class="choice-card-grid">
+                        <label class="choice-card is-selected" id="label_acc_act">
+                            <input type="radio" name="is_active_account" value="1" checked onchange="updateAccountStateStyles()">
+                            <span class="choice-card-body">
+                                <strong class="choice-card-title">Active Portal Access</strong>
+                                <span class="choice-card-desc">Allow employee to sign in immediately upon setup.</span>
+                            </span>
                         </label>
 
-                        <label style="display: flex; align-items: flex-start; gap: 0.75rem; background: #f8fafc; border: 2px solid #e2e8f0; padding: 0.8rem; border-radius: 6px; cursor: pointer;" id="label_acc_dis">
-                            <input type="radio" name="is_active_account" value="0" onchange="updateAccountStateStyles()" style="margin-top: 0.2rem;">
-                            <div>
-                                <strong style="color: #2d3748; font-size: 0.88rem; display: block;">Disabled Access</strong>
-                                <span style="font-size: 0.78rem; color: #718096; display: block; margin-top: 0.15rem;">Keep account inactive until explicit admin activation.</span>
-                            </div>
+                        <label class="choice-card" id="label_acc_dis">
+                            <input type="radio" name="is_active_account" value="0" onchange="updateAccountStateStyles()">
+                            <span class="choice-card-body">
+                                <strong class="choice-card-title">Disabled Access</strong>
+                                <span class="choice-card-desc">Keep account inactive until explicit admin activation.</span>
+                            </span>
                         </label>
-
                     </div>
                 </div>
 
                 <!-- RBAC Role Selection Cards -->
-                <div>
-                    <label style="font-weight: 600; font-size: 0.85rem; color: #4a5568; margin-bottom: 0.5rem; display: block;">Assigned System RBAC Roles</label>
-                    
-                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.85rem;">
-                        <?php foreach ($allRoles as $role): 
+                <div class="field-group">
+                    <span class="field-label">Assigned System RBAC Roles</span>
+
+                    <div class="role-card-grid">
+                        <?php foreach ($allRoles as $role):
                             $isDefaultEmp = ($role['role_name'] === 'employee');
                         ?>
-                            <label style="display: flex; align-items: flex-start; gap: 0.75rem; background: <?= $isDefaultEmp ? '#ebf8ff' : '#ffffff' ?>; border: 2px solid <?= $isDefaultEmp ? '#3182ce' : '#e2e8f0' ?>; padding: 0.8rem; border-radius: 6px; cursor: pointer;" id="role_card_<?= $role['role_id'] ?>">
-                                <input type="checkbox" name="roles[]" value="<?= $role['role_id'] ?>" <?= $isDefaultEmp ? 'checked' : '' ?> onchange="updateRoleCardStyle(this, 'role_card_<?= $role['role_id'] ?>')" style="margin-top: 0.2rem;">
-                                <div>
-                                    <strong style="color: #2b6cb0; font-size: 0.88rem; display: block; text-transform: capitalize;"><?= htmlspecialchars($role['role_name']) ?></strong>
-                                    <span style="font-size: 0.78rem; color: #718096; display: block; margin-top: 0.15rem;"><?= htmlspecialchars($role['description'] ?? 'System role privileges') ?></span>
-                                </div>
+                            <label class="choice-card <?= $isDefaultEmp ? 'is-selected' : '' ?>" id="role_card_<?= $role['role_id'] ?>">
+                                <input type="checkbox" name="roles[]" value="<?= $role['role_id'] ?>" <?= $isDefaultEmp ? 'checked' : '' ?> onchange="updateRoleCardStyle(this, 'role_card_<?= $role['role_id'] ?>')">
+                                <span class="choice-card-body">
+                                    <strong class="choice-card-title role-card-name"><?= htmlspecialchars($role['role_name']) ?></strong>
+                                    <span class="choice-card-desc"><?= htmlspecialchars($role['description'] ?? 'System role privileges') ?></span>
+                                </span>
                             </label>
                         <?php endforeach; ?>
                     </div>
                 </div>
-
             </div>
 
-            <button type="submit" class="btn-submit" style="width: 100%; padding: 0.75rem; font-size: 1rem;">Complete Employee Onboarding</button>
+            <button type="submit" class="btn btn--full">Complete Employee Onboarding</button>
         </form>
     </div>
 </div>
@@ -423,12 +421,10 @@ function toggleUserAccountSection() {
     const createYes = document.querySelector('input[name="create_user_account"][value="1"]').checked;
     const fieldsBox = document.getElementById('user_account_fields');
 
-    document.getElementById('label_create_yes').style.borderColor = createYes ? '#3182ce' : '#e2e8f0';
-    document.getElementById('label_create_yes').style.background  = createYes ? '#ebf8ff' : '#f8fafc';
-    document.getElementById('label_create_no').style.borderColor  = !createYes ? '#3182ce' : '#e2e8f0';
-    document.getElementById('label_create_no').style.background   = !createYes ? '#ebf8ff' : '#f8fafc';
+    document.getElementById('label_create_yes').classList.toggle('is-selected', createYes);
+    document.getElementById('label_create_no').classList.toggle('is-selected', !createYes);
 
-    fieldsBox.style.display = createYes ? 'block' : 'none';
+    fieldsBox.classList.toggle('is-hidden', !createYes);
 }
 
 function updateAccountStateStyles() {
@@ -437,18 +433,15 @@ function updateAccountStateStyles() {
     const disLabel = document.getElementById('label_acc_dis');
 
     if (actLabel && disLabel) {
-        actLabel.style.borderColor = isAct ? '#3182ce' : '#e2e8f0';
-        actLabel.style.background  = isAct ? '#ebf8ff' : '#f8fafc';
-        disLabel.style.borderColor = !isAct ? '#3182ce' : '#e2e8f0';
-        disLabel.style.background  = !isAct ? '#ebf8ff' : '#f8fafc';
+        actLabel.classList.toggle('is-selected', isAct);
+        disLabel.classList.toggle('is-selected', !isAct);
     }
 }
 
 function updateRoleCardStyle(checkbox, containerId) {
     const card = document.getElementById(containerId);
     if (card) {
-        card.style.borderColor = checkbox.checked ? '#3182ce' : '#e2e8f0';
-        card.style.background  = checkbox.checked ? '#ebf8ff' : '#ffffff';
+        card.classList.toggle('is-selected', checkbox.checked);
     }
 }
 

@@ -8,7 +8,7 @@ if (!hasRole('admin')) {
     http_response_code(403);
     $pageTitle = 'Access Denied';
     require_once __DIR__ . '/../includes/header.php';
-    echo '<div class="container"><div class="alert-danger"><strong>Access Denied:</strong> Admin privileges required.</div></div>';
+    echo '<div class="alert-box alert-box--error"><strong>Access Denied:</strong> Admin privileges required.</div>';
     require_once __DIR__ . '/../includes/footer.php';
     exit;
 }
@@ -92,8 +92,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $pdo->beginTransaction();
 
                 $stmt = $pdo->prepare('
-                    UPDATE benefit_plans 
-                    SET plan_name = :name, provider_name = :provider, plan_type = :type 
+                    UPDATE benefit_plans
+                    SET plan_name = :name, provider_name = :provider, plan_type = :type
                     WHERE plan_id = :id
                 ');
                 $stmt->execute([
@@ -110,14 +110,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 if ($existingRuleId) {
                     $ruleUpd = $pdo->prepare('
-                        UPDATE benefit_eligibility_rules 
-                        SET waiting_period_days = :wait, min_weekly_hours = :hours 
+                        UPDATE benefit_eligibility_rules
+                        SET waiting_period_days = :wait, min_weekly_hours = :hours
                         WHERE rule_id = :rid
                     ');
                     $ruleUpd->execute(['wait' => $waitDays, 'hours' => $minHours, 'rid' => $existingRuleId]);
                 } else {
                     $ruleIns = $pdo->prepare('
-                        INSERT INTO benefit_eligibility_rules (plan_id, waiting_period_days, min_weekly_hours) 
+                        INSERT INTO benefit_eligibility_rules (plan_id, waiting_period_days, min_weekly_hours)
                         VALUES (:pid, :wait, :hours)
                     ');
                     $ruleIns->execute(['pid' => $planId, 'wait' => $waitDays, 'hours' => $minHours]);
@@ -147,7 +147,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $pdo->beginTransaction();
 
                 $stmt = $pdo->prepare('
-                    INSERT INTO benefit_plans (plan_name, provider_name, plan_type) 
+                    INSERT INTO benefit_plans (plan_name, provider_name, plan_type)
                     VALUES (:name, :provider, :type)
                 ');
                 $stmt->execute([
@@ -158,7 +158,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $newPlanId = $pdo->lastInsertId();
 
                 $ruleIns = $pdo->prepare('
-                    INSERT INTO benefit_eligibility_rules (plan_id, waiting_period_days, min_weekly_hours) 
+                    INSERT INTO benefit_eligibility_rules (plan_id, waiting_period_days, min_weekly_hours)
                     VALUES (:pid, :wait, :hours)
                 ');
                 $ruleIns->execute([
@@ -224,11 +224,11 @@ $pageTitle = 'Benefit Plans Management';
 require_once __DIR__ . '/../includes/header.php';
 ?>
 
-<div class="container">
-    <div class="directory-header">
+<div class="benefits-page">
+    <div class="page-header">
         <div>
             <h2>Benefit Plans Management</h2>
-            <p class="subtitle">Configure corporate benefit programs, categories, and eligibility rules.</p>
+            <p class="page-subtitle">Configure corporate benefit programs, categories, and eligibility rules.</p>
         </div>
     </div>
 
@@ -237,37 +237,38 @@ require_once __DIR__ . '/../includes/header.php';
 
         <main class="settings-content">
             <?php if ($error): ?>
-                <div class="alert-danger" style="margin-bottom: 1rem;"><?= htmlspecialchars($error) ?></div>
+                <div class="alert-box alert-box--error"><?= htmlspecialchars($error) ?></div>
             <?php endif; ?>
 
             <?php if ($success): ?>
-                <div class="alert-success" style="margin-bottom: 1rem;"><?= htmlspecialchars($success) ?></div>
+                <div class="alert-box alert-box--success"><?= htmlspecialchars($success) ?></div>
             <?php endif; ?>
 
             <!-- Add / Edit Benefit Plan Form Card -->
-            <div class="card" style="margin-bottom: 1.5rem;">
-                <h3 style="margin-top: 0; color: #2b6cb0;">
-                    <?= $editPlan ? 'Edit Benefit Plan' : 'Add Benefit Plan' ?>
-                </h3>
-                <form method="POST" action="benefit_plans.php">
+            <div class="card">
+                <div class="card-head">
+                    <h3><?= $editPlan ? 'Edit Benefit Plan' : 'Add Benefit Plan' ?></h3>
+                </div>
+
+                <form method="POST" action="benefit_plans.php" class="benefits-form">
                     <?= csrfField() ?>
                     <input type="hidden" name="action" value="<?= $editPlan ? 'update' : 'create' ?>">
                     <?php if ($editPlan): ?>
                         <input type="hidden" name="plan_id" value="<?= $editPlan['plan_id'] ?>">
                     <?php endif; ?>
 
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label for="plan_name">Plan Name *</label>
-                            <input type="text" id="plan_name" name="plan_name" required placeholder="e.g. Standard Health PPO" value="<?= htmlspecialchars($editPlan['plan_name'] ?? '') ?>">
+                    <div class="benefits-three-col">
+                        <div class="field-group">
+                            <label for="plan_name" class="field-label">Plan Name *</label>
+                            <input type="text" id="plan_name" name="plan_name" required placeholder="e.g. Standard Health PPO" value="<?= htmlspecialchars($editPlan['plan_name'] ?? '') ?>" class="field-control">
                         </div>
-                        <div class="form-group">
-                            <label for="provider_name">Provider Name *</label>
-                            <input type="text" id="provider_name" name="provider_name" required placeholder="e.g. Blue Cross Blue Shield" value="<?= htmlspecialchars($editPlan['provider_name'] ?? '') ?>">
+                        <div class="field-group">
+                            <label for="provider_name" class="field-label">Provider Name *</label>
+                            <input type="text" id="provider_name" name="provider_name" required placeholder="e.g. Blue Cross Blue Shield" value="<?= htmlspecialchars($editPlan['provider_name'] ?? '') ?>" class="field-control">
                         </div>
-                        <div class="form-group">
-                            <label for="plan_type">Category / Plan Type *</label>
-                            <select id="plan_type" name="plan_type" required>
+                        <div class="field-group">
+                            <label for="plan_type" class="field-label">Category / Plan Type *</label>
+                            <select id="plan_type" name="plan_type" required class="field-control">
                                 <?php foreach ($planTypes as $key => $label): ?>
                                     <option value="<?= $key ?>" <?= (($editPlan['plan_type'] ?? 'medical') === $key) ? 'selected' : '' ?>>
                                         <?= htmlspecialchars($label) ?>
@@ -277,23 +278,23 @@ require_once __DIR__ . '/../includes/header.php';
                         </div>
                     </div>
 
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label for="waiting_period_days">Eligibility Waiting Period (Days)</label>
-                            <input type="number" id="waiting_period_days" name="waiting_period_days" min="0" step="1" value="<?= htmlspecialchars($editPlan['waiting_period_days'] ?? '30') ?>">
+                    <div class="benefits-two-col">
+                        <div class="field-group">
+                            <label for="waiting_period_days" class="field-label">Eligibility Waiting Period (Days)</label>
+                            <input type="number" id="waiting_period_days" name="waiting_period_days" min="0" step="1" value="<?= htmlspecialchars($editPlan['waiting_period_days'] ?? '30') ?>" class="field-control">
                         </div>
-                        <div class="form-group">
-                            <label for="min_weekly_hours">Minimum Weekly Hours Required</label>
-                            <input type="number" id="min_weekly_hours" name="min_weekly_hours" min="0" max="168" step="0.5" value="<?= htmlspecialchars($editPlan['min_weekly_hours'] ?? '30.00') ?>">
+                        <div class="field-group">
+                            <label for="min_weekly_hours" class="field-label">Minimum Weekly Hours Required</label>
+                            <input type="number" id="min_weekly_hours" name="min_weekly_hours" min="0" max="168" step="0.5" value="<?= htmlspecialchars($editPlan['min_weekly_hours'] ?? '30.00') ?>" class="field-control">
                         </div>
                     </div>
 
-                    <div style="display: flex; gap: 0.75rem; margin-top: 1rem;">
-                        <button type="submit" class="btn-submit">
+                    <div class="benefits-form-actions">
+                        <button type="submit" class="btn">
                             <?= $editPlan ? 'Update Plan' : 'Save Plan' ?>
                         </button>
                         <?php if ($editPlan): ?>
-                            <a href="benefit_plans.php" class="btn-reset" style="text-decoration: none;">Cancel</a>
+                            <a href="benefit_plans.php" class="btn btn--secondary">Cancel</a>
                         <?php endif; ?>
                     </div>
                 </form>
@@ -301,9 +302,12 @@ require_once __DIR__ . '/../includes/header.php';
 
             <!-- Existing Benefit Plans List Card -->
             <div class="card">
-                <h3 style="margin-top: 0; color: #2b6cb0;">Benefit Plans Directory</h3>
-                <div class="table-responsive">
-                    <table class="table">
+                <div class="card-head">
+                    <h3>Benefit Plans Directory</h3>
+                </div>
+
+                <div class="table-responsive mobile-card-table-wrap">
+                    <table class="mobile-card-table">
                         <thead>
                             <tr>
                                 <th>ID</th>
@@ -311,33 +315,35 @@ require_once __DIR__ . '/../includes/header.php';
                                 <th>Provider</th>
                                 <th>Category</th>
                                 <th>Eligibility Rule</th>
-                                <th>Actions</th>
+                                <th class="col-actions-right">Actions</th>
                             </tr>
                         </thead>
                         <tbody>
                             <?php if (!empty($plans)): ?>
                                 <?php foreach ($plans as $p): ?>
                                     <tr>
-                                        <td><?= $p['plan_id'] ?></td>
-                                        <td><strong><?= htmlspecialchars($p['plan_name']) ?></strong></td>
-                                        <td><?= htmlspecialchars($p['provider_name']) ?></td>
-                                        <td>
-                                            <span class="badge badge-active">
+                                        <td data-label="ID"><?= (int)$p['plan_id'] ?></td>
+                                        <td data-label="Plan Name" class="mobile-card-primary">
+                                            <strong><?= htmlspecialchars($p['plan_name']) ?></strong>
+                                        </td>
+                                        <td data-label="Provider"><?= htmlspecialchars($p['provider_name']) ?></td>
+                                        <td data-label="Category">
+                                            <span class="status-badge status-badge--info">
                                                 <?= htmlspecialchars($planTypes[$p['plan_type']] ?? ucfirst($p['plan_type'])) ?>
                                             </span>
                                         </td>
-                                        <td>
-                                            <?= (int)($p['waiting_period_days'] ?? 30) ?> days / 
+                                        <td data-label="Eligibility Rule">
+                                            <?= (int)($p['waiting_period_days'] ?? 30) ?> days /
                                             <?= number_format((float)($p['min_weekly_hours'] ?? 30), 1) ?> hrs/wk
                                         </td>
-                                        <td>
-                                            <div class="action-buttons">
-                                                <a href="benefit_plans.php?edit_id=<?= $p['plan_id'] ?>" class="btn-edit">Edit</a>
-                                                <form method="POST" action="benefit_plans.php" onsubmit="return confirm('Are you sure you want to delete this benefit plan?');">
+                                        <td data-label="Actions" class="col-actions-right">
+                                            <div class="action-btn-group">
+                                                <a href="benefit_plans.php?edit_id=<?= (int)$p['plan_id'] ?>" class="btn btn--secondary btn--sm">Edit</a>
+                                                <form method="POST" action="benefit_plans.php" onsubmit="return confirm('Are you sure you want to delete this benefit plan?');" class="inline-form">
                                                     <?= csrfField() ?>
                                                     <input type="hidden" name="action" value="delete">
-                                                    <input type="hidden" name="plan_id" value="<?= $p['plan_id'] ?>">
-                                                    <button type="submit" class="btn-delete">Delete</button>
+                                                    <input type="hidden" name="plan_id" value="<?= (int)$p['plan_id'] ?>">
+                                                    <button type="submit" class="btn btn--danger btn--sm">Delete</button>
                                                 </form>
                                             </div>
                                         </td>
@@ -345,7 +351,7 @@ require_once __DIR__ . '/../includes/header.php';
                                 <?php endforeach; ?>
                             <?php else: ?>
                                 <tr>
-                                    <td colspan="6" style="text-align: center; color: #a0aec0;">No benefit plans configured yet.</td>
+                                    <td colspan="6" class="empty-state">No benefit plans configured yet.</td>
                                 </tr>
                             <?php endif; ?>
                         </tbody>

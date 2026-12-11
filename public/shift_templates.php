@@ -8,7 +8,7 @@ if (!hasRole('admin')) {
     http_response_code(403);
     $pageTitle = 'Access Denied';
     require_once __DIR__ . '/../includes/header.php';
-    echo '<div class="container"><div class="alert-danger"><strong>Access Denied:</strong> Admin privileges required.</div></div>';
+    echo '<div class="alert-box alert-box--error"><strong>Access Denied:</strong> Admin privileges required.</div>';
     require_once __DIR__ . '/../includes/footer.php';
     exit;
 }
@@ -62,7 +62,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $beforeRow = $beforeStmt->fetch(PDO::FETCH_ASSOC);
 
                 $stmt = $pdo->prepare('
-                    UPDATE shift_templates 
+                    UPDATE shift_templates
                     SET template_name = :name,
                         default_start_time = :start,
                         default_end_time = :end,
@@ -98,7 +98,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $success = 'Shift template updated successfully.';
             } else {
                 $stmt = $pdo->prepare('
-                    INSERT INTO shift_templates (template_name, default_start_time, default_end_time, unpaid_break_minutes) 
+                    INSERT INTO shift_templates (template_name, default_start_time, default_end_time, unpaid_break_minutes)
                     VALUES (:name, :start, :end, :break_mins)
                 ');
                 $stmt->execute([
@@ -149,65 +149,64 @@ $pageTitle = 'Shift Templates Management';
 require_once __DIR__ . '/../includes/header.php';
 ?>
 
-<div class="container">
-    <div class="directory-header">
+<div class="settings-page">
+    <div class="page-header">
         <div>
             <h2>Shift Templates Management</h2>
-            <p class="subtitle">Define standard work shift schedules and unpaid break durations for employee assignment.</p>
+            <p class="page-subtitle">Define standard work shift schedules and unpaid break durations for employee assignment.</p>
         </div>
     </div>
 
     <div class="settings-layout">
-        <!-- Reusable Side Navigation -->
         <?php require_once __DIR__ . '/../includes/settings_sidebar.php'; ?>
 
-        <!-- Main Settings Content Area -->
         <main class="settings-content">
             <?php if ($error): ?>
-                <div class="alert-danger" style="margin-bottom: 1rem;"><?= htmlspecialchars($error) ?></div>
+                <div class="alert-box alert-box--error"><?= htmlspecialchars($error) ?></div>
             <?php endif; ?>
 
             <?php if ($success): ?>
-                <div class="alert-success" style="margin-bottom: 1rem;"><?= htmlspecialchars($success) ?></div>
+                <div class="alert-box alert-box--success"><?= htmlspecialchars($success) ?></div>
             <?php endif; ?>
 
             <!-- Add / Edit Shift Template Form Card -->
-            <div class="card" style="margin-bottom: 1.5rem;">
-                <h3 style="margin-top: 0; color: #2b6cb0;">
-                    <?= $editTemplate ? 'Edit Shift Template' : 'Create Shift Template' ?>
-                </h3>
-                <form method="POST" action="shift_templates.php">
+            <div class="card">
+                <div class="card-head">
+                    <h3><?= $editTemplate ? 'Edit Shift Template' : 'Create Shift Template' ?></h3>
+                </div>
+
+                <form method="POST" action="shift_templates.php" class="settings-form">
                     <?= csrfField() ?>
                     <input type="hidden" name="action" value="<?= $editTemplate ? 'update' : 'create' ?>">
                     <?php if ($editTemplate): ?>
-                        <input type="hidden" name="shift_template_id" value="<?= $editTemplate['shift_template_id'] ?>">
+                        <input type="hidden" name="shift_template_id" value="<?= (int)$editTemplate['shift_template_id'] ?>">
                     <?php endif; ?>
 
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label for="template_name">Template Name *</label>
-                            <input type="text" id="template_name" name="template_name" required placeholder="e.g. Morning Shift" value="<?= htmlspecialchars($editTemplate['template_name'] ?? '') ?>">
+                    <div class="settings-four-col">
+                        <div class="field-group">
+                            <label for="template_name" class="field-label">Template Name *</label>
+                            <input type="text" id="template_name" name="template_name" required placeholder="e.g. Morning Shift" value="<?= htmlspecialchars($editTemplate['template_name'] ?? '') ?>" class="field-control">
                         </div>
-                        <div class="form-group">
-                            <label for="default_start_time">Start Time *</label>
-                            <input type="time" id="default_start_time" name="default_start_time" required value="<?= htmlspecialchars($editTemplate['default_start_time'] ?? '08:00') ?>">
+                        <div class="field-group">
+                            <label for="default_start_time" class="field-label">Start Time *</label>
+                            <input type="time" id="default_start_time" name="default_start_time" required value="<?= htmlspecialchars($editTemplate['default_start_time'] ?? '08:00') ?>" class="field-control">
                         </div>
-                        <div class="form-group">
-                            <label for="default_end_time">End Time *</label>
-                            <input type="time" id="default_end_time" name="default_end_time" required value="<?= htmlspecialchars($editTemplate['default_end_time'] ?? '16:30') ?>">
+                        <div class="field-group">
+                            <label for="default_end_time" class="field-label">End Time *</label>
+                            <input type="time" id="default_end_time" name="default_end_time" required value="<?= htmlspecialchars($editTemplate['default_end_time'] ?? '16:30') ?>" class="field-control">
                         </div>
-                        <div class="form-group">
-                            <label for="unpaid_break_minutes">Unpaid Break (Mins)</label>
-                            <input type="number" id="unpaid_break_minutes" name="unpaid_break_minutes" min="0" step="5" value="<?= htmlspecialchars($editTemplate['unpaid_break_minutes'] ?? '30') ?>">
+                        <div class="field-group">
+                            <label for="unpaid_break_minutes" class="field-label">Unpaid Break (Mins)</label>
+                            <input type="number" id="unpaid_break_minutes" name="unpaid_break_minutes" min="0" step="5" value="<?= htmlspecialchars((string)($editTemplate['unpaid_break_minutes'] ?? '30')) ?>" class="field-control">
                         </div>
                     </div>
 
-                    <div style="display: flex; gap: 0.75rem; margin-top: 1rem;">
-                        <button type="submit" class="btn-submit">
+                    <div class="settings-form-actions">
+                        <button type="submit" class="btn">
                             <?= $editTemplate ? 'Update Template' : 'Save Template' ?>
                         </button>
                         <?php if ($editTemplate): ?>
-                            <a href="shift_templates.php" class="btn-reset" style="text-decoration: none;">Cancel</a>
+                            <a href="shift_templates.php" class="btn btn--secondary">Cancel</a>
                         <?php endif; ?>
                     </div>
                 </form>
@@ -215,9 +214,12 @@ require_once __DIR__ . '/../includes/header.php';
 
             <!-- Existing Shift Templates List Card -->
             <div class="card">
-                <h3 style="margin-top: 0; color: #2b6cb0;">Active Shift Templates</h3>
-                <div class="table-responsive">
-                    <table class="table">
+                <div class="card-head">
+                    <h3>Active Shift Templates</h3>
+                </div>
+
+                <div class="table-responsive mobile-card-table-wrap">
+                    <table class="mobile-card-table">
                         <thead>
                             <tr>
                                 <th>ID</th>
@@ -225,26 +227,28 @@ require_once __DIR__ . '/../includes/header.php';
                                 <th>Start Time</th>
                                 <th>End Time</th>
                                 <th>Unpaid Break</th>
-                                <th>Actions</th>
+                                <th class="col-actions-right">Actions</th>
                             </tr>
                         </thead>
                         <tbody>
                             <?php if (!empty($templates)): ?>
                                 <?php foreach ($templates as $st): ?>
                                     <tr>
-                                        <td><?= $st['shift_template_id'] ?></td>
-                                        <td><strong><?= htmlspecialchars($st['template_name']) ?></strong></td>
-                                        <td><?= date('g:i A', strtotime($st['default_start_time'])) ?></td>
-                                        <td><?= date('g:i A', strtotime($st['default_end_time'])) ?></td>
-                                        <td><?= (int)$st['unpaid_break_minutes'] ?> mins</td>
-                                        <td>
-                                            <div class="action-buttons">
-                                                <a href="shift_templates.php?edit_id=<?= $st['shift_template_id'] ?>" class="btn-edit">Edit</a>
-                                                <form method="POST" action="shift_templates.php" onsubmit="return confirm('Are you sure you want to delete this shift template?');">
+                                        <td data-label="ID"><?= (int)$st['shift_template_id'] ?></td>
+                                        <td data-label="Template Name" class="mobile-card-primary">
+                                            <strong><?= htmlspecialchars($st['template_name']) ?></strong>
+                                        </td>
+                                        <td data-label="Start Time"><?= date('g:i A', strtotime($st['default_start_time'])) ?></td>
+                                        <td data-label="End Time"><?= date('g:i A', strtotime($st['default_end_time'])) ?></td>
+                                        <td data-label="Unpaid Break"><?= (int)$st['unpaid_break_minutes'] ?> mins</td>
+                                        <td data-label="Actions" class="col-actions-right">
+                                            <div class="action-btn-group">
+                                                <a href="shift_templates.php?edit_id=<?= (int)$st['shift_template_id'] ?>" class="btn btn--secondary btn--sm">Edit</a>
+                                                <form method="POST" action="shift_templates.php" onsubmit="return confirm('Are you sure you want to delete this shift template?');" class="inline-form">
                                                     <?= csrfField() ?>
                                                     <input type="hidden" name="action" value="delete">
-                                                    <input type="hidden" name="shift_template_id" value="<?= $st['shift_template_id'] ?>">
-                                                    <button type="submit" class="btn-delete">Delete</button>
+                                                    <input type="hidden" name="shift_template_id" value="<?= (int)$st['shift_template_id'] ?>">
+                                                    <button type="submit" class="btn btn--danger btn--sm">Delete</button>
                                                 </form>
                                             </div>
                                         </td>
@@ -252,7 +256,7 @@ require_once __DIR__ . '/../includes/header.php';
                                 <?php endforeach; ?>
                             <?php else: ?>
                                 <tr>
-                                    <td colspan="6" style="text-align: center; color: #a0aec0;">No shift templates configured yet.</td>
+                                    <td colspan="6" class="empty-state">No shift templates configured yet.</td>
                                 </tr>
                             <?php endif; ?>
                         </tbody>
